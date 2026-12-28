@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MONKII prototype</title>
+<style>
+  body{margin:0;background:#07080a;color:#ddd;font:18px/1.5 sans-serif;text-align:center}
+  main{padding:24px;max-width:520px;margin:auto}
+  h1{color:#c33;letter-spacing:.2em}
+  #start{font-size:20px;padding:14px 28px;background:#a22;color:#fff;border:0;border-radius:8px}
+  canvas{display:none}
+</style>
+<script type="importmap">
+{"imports":{
+ "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<main>
+  <h1>MONKII</h1>
+  <p>Open this page in the Meta Quest browser. Clear a safe space and keep your boundary on.</p>
+  <p>Push off the ground with your hands to move. Touch a gold bar to grab it, then touch the green recycler. Bring back all 3.</p>
+  <p><b>The Keeper is blind. It hears your voice and your hands.</b></p>
+  <p>Horror with loud sounds and jump scares. Your mic is only used to measure volume and is never recorded or sent.</p>
+  <button id="start">Start</button>
+  <p id="status"></p>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
+const HAND_R = 0.07, BODY_R = 0.25, BODY_DROP = 0.3;
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030405);
+scene.fog = new THREE.Fog(0x030405, 3, 18);
+scene.add(new THREE.HemisphereLight(0x8899bb, 0x221a14, 0.9));
+
+const rig = new THREE.Group();
+scene.add(rig);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 40);
+rig.add(camera);
+const lamp = new THREE.PointLight(0xffe2b0, 6, 9, 1.5);
+camera.add(lamp);
+
+const mat = color => new THREE.MeshLambertMaterial({color});
+
+// ---------- Level: every solid is a box ----------
+const solids = [];
+function solid(x,y,z,w,h,d,color){
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color));
+  mesh.position.set(x,y,z);
+  scene.add(mesh);
+  solids.push(new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d)));
+}
+solid(0,-0.5,0, 18,1,18, 0x3a3630);
+solid(0,2.5,-9, 18,5,0.6, 0x4a4f52);
+solid(0,2.5, 9, 18,5,0.6, 0x4a4f52);
+solid(-9,2.5,0, 0.6,5,18, 0x43484b);
+solid( 9,2.5,0, 0.6,5,18, 0x43484b);
+[[-3,-2],[3,1],[-4,4],[5,-5],[0,-5]].forEach(([x,z]) => solid(x,0.6,z, 1.4,1.2,1.4, 0x6b4a2b));
+solid(-6,1.6,-6, 3,3.2,3, 0x555049);    // high platform: safe from the Keeper
+solid(-3.8,0.8,-6, 1.4,1.6,1.4, 0x6b4a2b);
+
+function closestHit(p, radius){
+  for (const box of solids){
+    const c = box.clampPoint(p, V());
+    const off = p.clone().sub(c);
+    const d = off.length();
+    if (d > 0 && d < radius) return {point:c, normal:off.divideScalar(d)};
+    if (d === 0){                           // centre inside: exit by nearest face
+      const faces = [
+        [p.x-box.min.x, V(-1,0,0)], [box.max.x-p.x, V(1,0,0)],
+        [p.y-box.min.y, V(0,-1,0)], [box.max.y-p.y, V(0,1,0)],
+        [p.z-box.min.z, V(0,0,-1)], [box.max.z-p.z, V(0,0,1)]
+      ].sort((a,b) => a[0]-b[0]);
+      const [depth, n] = faces[0];
+      return {point:p.clone().addScaledVector(n, depth), normal:n};
+    }
+  }
+  return null;
+}
+
+// ---------- Hands ----------
+const hands = [0,1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  const model = new THREE.Mesh(new THREE.SphereGeometry(HAND_R,12,10), mat(0x8a5a38));
+  scene.add(model);
+  const hand = {grip, model, pos:V(), normal:V(), planted:false, ready:false, speed:0, last:V()};
+  grip.addEventListener('connected', () => { hand.ready = false; hand.live = true; });
+  grip.addEventListener('disconnected', () => { hand.live = false; hand.planted = false; });
+  return hand;
+});
+
+// ---------- Sound ----------
+let audio, analyser, micData, deafUntil = 0;
+function tone(freq, length, volume, type='sine', slideTo){
+  if (!audio || volume < 0.005) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+  if (volume > 0.1) deafUntil = Math.max(deafUntil, t + length + 0.1);
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+length);
+  g.gain.setValueAtTime(volume, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t+length);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t+length);
+}
+
+// ---------- The Keeper ----------
+const keeper = new THREE.Group();
+const part = (geo, color, x,y,z) => {
+  const m = new THREE.Mesh(geo, mat(color));
+  m.position.set(x,y,z); keeper.add(m); return m;
+};
+part(new THREE.CylinderGeometry(0.25,0.5,1.9,8), 0x1b1d1a, 0,0.95,0);
+part(new THREE.SphereGeometry(0.27,12,10), 0xb9b4a4, 0,2.15,0).scale.y = 1.35;
+part(new THREE.BoxGeometry(0.4,0.09,0.1), 0x3a0505, 0,2.14,0.23);     // blindfold
+for (const side of [-1,1])
+  part(new THREE.BoxGeometry(0.13,1.5,0.13), 0x23251f, side*0.48,1.05,0.1).rotation.z = side*0.15;
+for (let i=0;i<8;i++)
+  part(new THREE.TorusGeometry(0.08,0.02,6,10), 0x777777, 0.65, 0.35-i*0.02, -i*0.13).rotation.y = i%2 * 1.57;
+scene.add(keeper);
+
+const K = {target:V(), interest:0, state:'wander', until:0, giveUp:0, clank:0};
+function randomSpot(){ return V((Math.random()-0.5)*14, 0, (Math.random()-0.5)*14); }
+
+function noise(pos, loudness){
+  const range = 20*loudness;
+  const d = keeper.position.distanceTo(V(pos.x,0,pos.z));
+  if (d >= range) return;
+  const perceived = loudness*(1-d/range);
+  if (perceived <= K.interest) return;
+  if (K.state !== 'hunt') tone(70, 0.9, 0.35, 'sawtooth', 45);   // it heard you
+  K.interest = perceived;
+  K.state = 'hunt';
+  K.target.set(pos.x, 0, pos.z);
+  K.giveUp = previous + 8;
+}
+
+function updateKeeper(dt, now){
+  K.interest = Math.max(0, K.interest - 0.12*dt);
+  const to = K.target.clone().sub(keeper.position).setY(0);
+  const dist = to.length();
+  if (K.state === 'search'){
+    keeper.rotation.y += 1.5*dt;
+    if (now > K.until){ K.state = 'wander'; K.interest = 0; K.target.copy(randomSpot()); K.giveUp = now + 12; }
+  } else if (dist < 0.4 || now > K.giveUp){
+    K.state = 'search'; K.until = now + 4;
+  } else {
+    const speed = K.state === 'hunt' ? 3.2 : 1.1;
+    keeper.position.addScaledVector(to.normalize(), Math.min(speed*dt, dist));
+    keeper.rotation.y = Math.atan2(to.x, to.z);
+    // walk around crates
+    for (const box of solids){
+      if (box.max.y < 0.1) continue;
+      const c = box.clampPoint(V(keeper.position.x, 0.5, keeper.position.z), V());
+      const off = keeper.position.clone().sub(c).setY(0);
+      const d = off.length();
+      if (d > 0 && d < 0.5){
+        keeper.position.addScaledVector(off.normalize(), 0.5-d);
+        keeper.position.addScaledVector(V(-off.z,0,off.x), speed*dt);
+      }
+    }
+    if (now > K.clank){
+      const near = 1/(1 + keeper.position.distanceTo(rig.position)*0.35);
+      tone(900 + Math.random()*600, 0.12, 0.25*near*near, 'square');
+      K.clank = now + (K.state === 'hunt' ? 0.3 : 0.8);
+    }
+  }
+}
+
+// ---------- Loot and recycler ----------
+const recycler = new THREE.Mesh(new THREE.BoxGeometry(0.8,1,0.8), new THREE.MeshBasicMaterial({color:0x1f9d55}));
+recycler.position.set(7,0.5,7);
+scene.add(recycler);
+
+const lootHomes = [V(-6,3.26,-6), V(5,1.26,-5), V(-7,0.06,6)];
+const loot = lootHomes.map(home => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.28,0.12,0.14), new THREE.MeshBasicMaterial({color:0xffc83d}));
+  m.position.copy(home); scene.add(m);
+  return {m, home, holder:null, done:false};
+});
+
+const signCanvas = document.createElement('canvas');
+signCanvas.width = 512; signCanvas.height = 128;
+const signTexture = new THREE.CanvasTexture(signCanvas);
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(4,1), new THREE.MeshBasicMaterial({map:signTexture, fog:false}));
+sign.position.set(0,3.3,-8.65);
+scene.add(sign);
+function say(text){
+  const c = signCanvas.getContext('2d');
+  c.fillStyle = '#111'; c.fillRect(0,0,512,128);
+  c.fillStyle = '#eee'; c.font = 'bold 46px sans-serif'; c.textAlign = 'center';
+  c.fillText(text, 256, 80);
+  signTexture.needsUpdate = true;
+}
+
+const red = new THREE.Mesh(new THREE.SphereGeometry(0.3,12,8),
+  new THREE.MeshBasicMaterial({color:0x6a0000, side:THREE.BackSide, depthTest:false, fog:false}));
+red.renderOrder = 10; red.visible = false;
+camera.add(red);
+
+// ---------- Game state ----------
+const velocity = V();
+const history = [];
+let wasPlanted = false, resetAt = 0, nextListen = 0, previous = 0, safeUntil = 0;
+
+function newRound(now){
+  rig.position.set(6,0,4);
+  velocity.set(0,0,0);
+  history.length = 0;
+  keeper.position.set(-6,0,3);
+  Object.assign(K, {state:'wander', interest:0, giveUp:now + 12});
+  K.target.copy(randomSpot());
+  loot.forEach(l => { l.holder = null; l.done = false; l.m.visible = true; l.m.position.copy(l.home); });
+  hands.forEach(h => { h.ready = false; h.planted = false; });
+  red.visible = false; resetAt = 0; safeUntil = now + 4;
+  say('GOLD 0 / 3');
+}
+
+function headWorld(){ return camera.position.clone().add(rig.position); }
+
+function updateHand(h, dt){
+  const target = h.grip.position.clone().add(rig.position);
+  if (!h.ready){ h.pos.copy(target); h.last.copy(h.grip.position); h.ready = true; }
+  h.speed = h.grip.position.distanceTo(h.last)/dt;
+  h.last.copy(h.grip.position);
+
+  if (h.planted){
+    const off = target.clone().sub(h.pos);
+    if (off.dot(h.normal) > 0.04 || off.length() > 0.6) h.planted = false;
+    else if (h.normal.y < 0.5) h.pos.y -= 0.6*dt;          // walls are slippery
+    return;
+  }
+  const move = target.clone().sub(h.pos);
+  const steps = Math.min(40, Math.max(1, Math.ceil(move.length()/0.04)));
+  move.divideScalar(steps);
+  for (let i=0;i<steps;i++){
+    h.pos.add(move);
+    const hit = closestHit(h.pos, HAND_R);
+    if (hit){
+      h.pos.copy(hit.point).addScaledVector(hit.normal, HAND_R + 0.003);
+      h.normal.copy(hit.normal);
+      h.planted = true;
+      if (h.speed > 1.5){
+        noise(h.pos, Math.min(0.7, h.speed*0.18));
+        tone(110, 0.08, 0.15, 'triangle');
+      }
+      return;
+    }
+  }
+}
+
+function movePlayer(dt){
+  const pull = V(); let count = 0;
+  for (const h of hands){
+    if (!h.live) continue;
+    updateHand(h, dt);
+    if (h.planted){
+      pull.add(h.pos.clone().sub(h.grip.position.clone().add(rig.position)));
+      count++;
+    }
+  }
+  if (count){
+    velocity.copy(pull.divideScalar(count*dt)).clampLength(0, 6.5);
+    history.push(velocity.clone());
+    if (history.length > 6) history.shift();
+  } else {
+    if (wasPlanted && history.length){
+      const avg = history.reduce((a,v) => a.add(v), V()).divideScalar(history.length);
+      if (avg.length() > 1) velocity.copy(avg.multiplyScalar(1.15)).clampLength(0, 6.5);
+      history.length = 0;
+    }
+    velocity.y = Math.max(-8, velocity.y - 9.8*dt);
+  }
+  wasPlanted = count > 0;
+
+  const step = velocity.clone().multiplyScalar(dt/4);
+  for (let i=0;i<4;i++){
+    rig.position.add(step);
+    const body = headWorld(); body.y -= BODY_DROP;
+    const hit = closestHit(body, BODY_R);
+    if (!hit) continue;
+    const fix = hit.point.addScaledVector(hit.normal, BODY_R).sub(body);
+    rig.position.add(fix);
+    const into = velocity.dot(hit.normal);
+    if (into < 0) velocity.addScaledVector(hit.normal, -into);
+    if (!count && hit.normal.y > 0.7){
+      velocity.x *= Math.exp(-3*dt); velocity.z *= Math.exp(-3*dt);
+    }
+  }
+}
+
+function listen(){
+  if (!analyser || audio.currentTime < deafUntil) return;
+  analyser.getFloatTimeDomainData(micData);
+  let sum = 0;
+  for (const s of micData) sum += s*s;
+  const db = 10*Math.log10(sum/micData.length + 1e-10);
+  const loudness = THREE.MathUtils.clamp((db + 45)/35, 0, 1);
+  if (loudness > 0.1) noise(headWorld(), loudness);
+}
+
+function updateLoot(now){
+  for (const l of loot){
+    if (l.done) continue;
+    if (l.holder){
+      l.m.position.copy(l.holder.pos).y += 0.1;
+      if (l.holder.pos.distanceTo(recycler.position) < 0.8){
+        l.done = true; l.holder = null; l.m.visible = false;
+        const n = loot.filter(x => x.done).length;
+        tone(500, 0.4, 0.2, 'sine', 1000);
+        noise(recycler.position, 0.8);              // the recycler is noisy
+        if (n === 3){ say('YOU ESCAPED'); resetAt = now + 6; }
+        else say(`GOLD ${n} / 3`);
+      }
+    } else {
+      const h = hands.find(h => h.live && h.pos.distanceTo(l.m.position) < 0.22
+                                && !loot.some(x => x.holder === h));
+      if (h){ l.holder = h; tone(700, 0.15, 0.2); }
+    }
+  }
+}
+
+newRound(0);
+
+renderer.setAnimationLoop(ms => {
+  const now = ms/1000;
+  const dt = Math.min(0.03, Math.max(0.001, now - previous));
+  previous = now;
+
+  if (renderer.xr.isPresenting && camera.position.lengthSq() > 0){
+    if (resetAt){
+      if (now > resetAt) newRound(now);
+    } else {
+      movePlayer(dt);
+      if (now > nextListen){ listen(); nextListen = now + 0.2; }
+      if (now > safeUntil) updateKeeper(dt, now);
+      updateLoot(now);
+
+      const head = headWorld();
+      const flat = Math.hypot(head.x - keeper.position.x, head.z - keeper.position.z);
+      if (now > safeUntil && flat < 0.9 && head.y < 2.8){
+        red.visible = true;
+        resetAt = now + 3;
+        say('THE KEEPER GOT YOU');
+        tone(1400, 1.2, 0.6, 'sawtooth', 90);
+        tone(1100, 1.2, 0.5, 'square', 60);
+      }
+    }
+    hands.forEach(h => { h.model.visible = !!h.live; h.model.position.copy(h.pos); });
+  }
+  renderer.render(scene, camera);
+});
+
+const button = document.getElementById('start');
+const status = document.getElementById('status');
+button.onclick = async () => {
+  button.disabled = true;
+  audio = new AudioContext();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(
+      {audio:{autoGainControl:false, noiseSuppression:false, echoCancellation:true}});
+    analyser = audio.createAnalyser();
+    analyser.fftSize = 1024;
+    micData = new Float32Array(analyser.fftSize);
+    audio.createMediaStreamSource(stream).connect(analyser);
+    status.textContent = 'Mic on. Now press ENTER VR.';
+  } catch (e) {
+    status.textContent = 'No mic: the Keeper will only hear your hands. Press ENTER VR.';
+  }
+  button.remove();
+  document.body.appendChild(VRButton.createButton(renderer));
+};
+</script>
+</body>
+</html>
