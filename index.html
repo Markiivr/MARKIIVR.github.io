@@ -23,7 +23,7 @@
   <h1>MONKII</h1>
   <p>Open this page in the Meta Quest browser. Clear a safe space and keep your boundary on.</p>
   <p>Push off the ground with your hands to move. Touch a gold bar to grab it, then touch the green recycler. Bring back all 3.</p>
-  <p><b>The Keeper is blind. It hears your voice and your hands.</b></p>
+  <p><b>The Stitched is hunting you. Loud noises make it faster.</b></p>
   <p>Horror with loud sounds and jump scares. Your mic is only used to measure volume and is never recorded or sent.</p>
   <button id="start">Start</button>
   <p id="status"></p>
@@ -34,7 +34,17 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
-const HAND_R = 0.07, BODY_R = 0.25, BODY_DROP = 0.3;
+const HAND_R = 0.07, BODY_R = 0.25;
+// ===== CHANGE THESE TO CUSTOMISE =====
+const BODY_DROP = 0.95;       // eye height rests at BODY_DROP + 0.25 metres
+const ARM_LENGTH = 1.35;      // longer ape arms
+const JUMP_BOOST = 1.35;
+const STICK_SPEED = 2.2;      // left thumbstick backup, 0 turns it off
+const MONSTER_NAME = 'THE STITCHED';
+const MONSTER_SKIN = 0x2a1d24;
+const EYE_COLOR = 0xff1808;
+const MONSTER_START_SPEED = 1.4;
+const MONSTER_TOP_SPEED = 3.0;
 
 const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth, innerHeight);
@@ -119,66 +129,82 @@ function tone(freq, length, volume, type='sine', slideTo){
   o.start(t); o.stop(t+length);
 }
 
-// ---------- The Keeper ----------
+// ---------- The monster ----------
+function piece(group, geo, color, x,y,z, glow){
+  const material = glow ? new THREE.MeshBasicMaterial({color, fog:false})
+                        : new THREE.MeshLambertMaterial({color});
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x,y,z); group.add(m); return m;
+}
+const ball = r => new THREE.SphereGeometry(r,14,12);
+const cube = (w,h,d) => new THREE.BoxGeometry(w,h,d);
+
+function makeHead(){
+  const head = new THREE.Group();
+  piece(head, ball(0.32), MONSTER_SKIN, 0,0,0);
+  piece(head, cube(0.5,0.1,0.2), MONSTER_SKIN, 0,0.14,0.22);          // brow
+  piece(head, ball(0.075), EYE_COLOR, -0.12,0.05,0.28, true);
+  piece(head, ball(0.045), EYE_COLOR,  0.13,0.07,0.29, true);         // mismatched eye
+  piece(head, cube(0.34,0.17,0.1), 0x050000, 0,-0.15,0.27, true);     // open mouth
+  for (let i=0;i<6;i++){
+    const x = -0.14 + i*0.056;
+    piece(head, cube(0.032,0.07,0.03), 0xd8cfa8, x,-0.09 - (i%2)*0.015,0.33);
+    piece(head, cube(0.032,0.06,0.03), 0xd8cfa8, x,-0.21 + (i%3)*0.012,0.33);
+  }
+  for (let i=0;i<5;i++)                                               // stitches
+    piece(head, cube(0.07,0.012,0.012), 0xb8b0a0, 0.06 + i*0.012, 0.27 - i*0.045, 0.25 + i*0.012).rotation.z = 0.5;
+  return head;
+}
+
 const keeper = new THREE.Group();
-const part = (geo, color, x,y,z) => {
-  const m = new THREE.Mesh(geo, mat(color));
-  m.position.set(x,y,z); keeper.add(m); return m;
-};
-part(new THREE.CylinderGeometry(0.25,0.5,1.9,8), 0x1b1d1a, 0,0.95,0);
-part(new THREE.SphereGeometry(0.27,12,10), 0xb9b4a4, 0,2.15,0).scale.y = 1.35;
-part(new THREE.BoxGeometry(0.4,0.09,0.1), 0x3a0505, 0,2.14,0.23);     // blindfold
-for (const side of [-1,1])
-  part(new THREE.BoxGeometry(0.13,1.5,0.13), 0x23251f, side*0.48,1.05,0.1).rotation.z = side*0.15;
-for (let i=0;i<8;i++)
-  part(new THREE.TorusGeometry(0.08,0.02,6,10), 0x777777, 0.65, 0.35-i*0.02, -i*0.13).rotation.y = i%2 * 1.57;
+piece(keeper, cube(0.8,0.85,0.5), MONSTER_SKIN, 0,1.25,0);
+const monsterHead = makeHead(); monsterHead.position.set(0,1.9,0.2); keeper.add(monsterHead);
+const arms = [-1,1].map(side => {
+  const arm = new THREE.Group(); arm.position.set(side*0.52,1.6,0); keeper.add(arm);
+  piece(arm, cube(0.2,1.45,0.22), MONSTER_SKIN, 0,-0.68,0);
+  piece(arm, ball(0.17), 0x140d11, 0,-1.45,0);
+  return arm;
+});
+for (const side of [-1,1]) piece(keeper, cube(0.24,0.85,0.26), MONSTER_SKIN, side*0.22,0.42,0);
+for (let i=0;i<6;i++) piece(keeper, cube(0.16,0.025,0.02), 0xb8b0a0, 0,1.55 - i*0.11,0.26).rotation.z = i%2 ? 0.3 : -0.3;
 scene.add(keeper);
 
-const K = {target:V(), interest:0, state:'wander', until:0, giveUp:0, clank:0};
-function randomSpot(){ return V((Math.random()-0.5)*14, 0, (Math.random()-0.5)*14); }
+const K = {boost:0, age:0, step:0};
 
-function noise(pos, loudness){
-  const range = 20*loudness;
-  const d = keeper.position.distanceTo(V(pos.x,0,pos.z));
-  if (d >= range) return;
-  const perceived = loudness*(1-d/range);
-  if (perceived <= K.interest) return;
-  if (K.state !== 'hunt') tone(70, 0.9, 0.35, 'sawtooth', 45);   // it heard you
-  K.interest = perceived;
-  K.state = 'hunt';
-  K.target.set(pos.x, 0, pos.z);
-  K.giveUp = previous + 8;
+function noise(pos, loudness){           // being loud makes it faster for a moment
+  if (loudness > 0.35) K.boost = 2;
 }
 
 function updateKeeper(dt, now){
-  K.interest = Math.max(0, K.interest - 0.12*dt);
-  const to = K.target.clone().sub(keeper.position).setY(0);
+  K.age += dt;
+  K.boost = Math.max(0, K.boost - dt);
+  const to = headWorld().sub(keeper.position).setY(0);
   const dist = to.length();
-  if (K.state === 'search'){
-    keeper.rotation.y += 1.5*dt;
-    if (now > K.until){ K.state = 'wander'; K.interest = 0; K.target.copy(randomSpot()); K.giveUp = now + 12; }
-  } else if (dist < 0.4 || now > K.giveUp){
-    K.state = 'search'; K.until = now + 4;
-  } else {
-    const speed = K.state === 'hunt' ? 3.2 : 1.1;
-    keeper.position.addScaledVector(to.normalize(), Math.min(speed*dt, dist));
-    keeper.rotation.y = Math.atan2(to.x, to.z);
-    // walk around crates
-    for (const box of solids){
-      if (box.max.y < 0.1) continue;
-      const c = box.clampPoint(V(keeper.position.x, 0.5, keeper.position.z), V());
-      const off = keeper.position.clone().sub(c).setY(0);
-      const d = off.length();
-      if (d > 0 && d < 0.5){
-        keeper.position.addScaledVector(off.normalize(), 0.5-d);
-        keeper.position.addScaledVector(V(-off.z,0,off.x), speed*dt);
-      }
+  const speed = Math.min(MONSTER_TOP_SPEED, MONSTER_START_SPEED + K.age*0.025) + (K.boost ? 0.6 : 0);
+  if (dist > 0.05) keeper.position.addScaledVector(to.normalize(), Math.min(speed*dt, dist));
+  keeper.rotation.y = Math.atan2(to.x, to.z);
+
+  // climbs over crates, goes around the tall platform
+  let floor = 0;
+  for (const box of solids){
+    if (box.max.y < 0.1) continue;
+    const c = box.clampPoint(V(keeper.position.x, box.min.y, keeper.position.z), V());
+    const off = keeper.position.clone().sub(c).setY(0);
+    const d = off.length();
+    if (box.max.y < 2){
+      if (d < 0.3) floor = Math.max(floor, box.max.y);
+    } else if (d < 0.5){
+      if (d > 0) keeper.position.addScaledVector(off.normalize(), 0.5-d);
+      keeper.position.addScaledVector(V(-off.z,0,off.x), speed*dt*2);
     }
-    if (now > K.clank){
-      const near = 1/(1 + keeper.position.distanceTo(rig.position)*0.35);
-      tone(900 + Math.random()*600, 0.12, 0.25*near*near, 'square');
-      K.clank = now + (K.state === 'hunt' ? 0.3 : 0.8);
-    }
+  }
+  keeper.position.y += (floor - keeper.position.y) * Math.min(1, 8*dt);
+  arms.forEach((arm,i) => arm.rotation.x = -0.6 + Math.sin(now*7 + i*Math.PI)*0.8);
+
+  if (now > K.step){                       // footsteps get louder as it closes in
+    const near = 1/(1 + dist*0.25);
+    tone(75, 0.16, 0.5*near*near, 'triangle', 40);
+    K.step = now + 0.65/speed;
   }
 }
 
@@ -208,10 +234,41 @@ function say(text){
   signTexture.needsUpdate = true;
 }
 
-const red = new THREE.Mesh(new THREE.SphereGeometry(0.3,12,8),
-  new THREE.MeshBasicMaterial({color:0x6a0000, side:THREE.BackSide, depthTest:false, fog:false}));
-red.renderOrder = 10; red.visible = false;
-camera.add(red);
+const scareFace = makeHead();
+scareFace.visible = false;
+camera.add(scareFace);
+let scare = 0;
+
+function startScare(){
+  scare = 0.001;
+  scene.children.forEach(o => { if (o !== rig && !o.isLight) o.visible = false; });
+  hands.forEach(h => h.model.visible = false);
+  scene.background.set(0x1c0000);
+  scareFace.visible = true;
+  lamp.intensity = 1.2;
+  tone(1500, 1.6, 0.7, 'sawtooth', 120);
+  tone(1130, 1.6, 0.6, 'square', 75);
+  tone(95, 1.8, 0.8, 'sawtooth', 35);
+  const session = renderer.xr.getSession && renderer.xr.getSession();
+  if (session) for (const source of session.inputSources)
+    source.gamepad?.hapticActuators?.[0]?.pulse(1, 900);
+}
+
+function updateScare(dt){
+  scare += dt;
+  const lunge = Math.min(1, scare/0.18);
+  const shake = () => (Math.random()-0.5)*0.05;
+  scareFace.position.set(shake(), shake() - 0.02, -1.6 + lunge*1.15);
+  scareFace.rotation.set(shake(), shake(), shake()*3);
+}
+
+function endScare(){
+  scare = 0;
+  scene.children.forEach(o => o.visible = true);
+  scene.background.set(0x030405);
+  scareFace.visible = false;
+  lamp.intensity = 6;
+}
 
 // ---------- Game state ----------
 const velocity = V();
@@ -219,29 +276,37 @@ const history = [];
 let wasPlanted = false, resetAt = 0, nextListen = 0, previous = 0, safeUntil = 0;
 
 function newRound(now){
-  rig.position.set(6,0,4);
+  rig.position.set(0,0,6);
   velocity.set(0,0,0);
   history.length = 0;
-  keeper.position.set(-6,0,3);
-  Object.assign(K, {state:'wander', interest:0, giveUp:now + 12});
-  K.target.copy(randomSpot());
+  keeper.position.set(0,0,-7.5);
+  Object.assign(K, {boost:0, age:0, step:0});
+  keeper.rotation.y = 0;
+  endScare();
   loot.forEach(l => { l.holder = null; l.done = false; l.m.visible = true; l.m.position.copy(l.home); });
   hands.forEach(h => { h.ready = false; h.planted = false; });
-  red.visible = false; resetAt = 0; safeUntil = now + 4;
-  say('GOLD 0 / 3');
+  resetAt = 0; safeUntil = now + 5;
+  say('RUN!  GOLD 0 / 3');
 }
 
 function headWorld(){ return camera.position.clone().add(rig.position); }
 
+// Where the virtual hand wants to be: arms are stretched out from the shoulders
+function reach(h){
+  const shoulder = camera.position.clone(); shoulder.y -= 0.2;
+  return h.grip.position.clone().sub(shoulder).multiplyScalar(ARM_LENGTH).add(shoulder).add(rig.position);
+}
+
 function updateHand(h, dt){
-  const target = h.grip.position.clone().add(rig.position);
+  const target = reach(h);
+  const lift = h.ready ? h.grip.position.clone().sub(h.last).dot(h.normal)/dt : 0;
   if (!h.ready){ h.pos.copy(target); h.last.copy(h.grip.position); h.ready = true; }
   h.speed = h.grip.position.distanceTo(h.last)/dt;
   h.last.copy(h.grip.position);
 
   if (h.planted){
     const off = target.clone().sub(h.pos);
-    if (off.dot(h.normal) > 0.04 || off.length() > 0.6) h.planted = false;
+    if (off.dot(h.normal) > 0.03 || lift > 0.3 || off.length() > 0.5) h.planted = false;
     else if (h.normal.y < 0.5) h.pos.y -= 0.6*dt;          // walls are slippery
     return;
   }
@@ -270,24 +335,25 @@ function movePlayer(dt){
     if (!h.live) continue;
     updateHand(h, dt);
     if (h.planted){
-      pull.add(h.pos.clone().sub(h.grip.position.clone().add(rig.position)));
+      pull.add(h.pos.clone().sub(reach(h)));
       count++;
     }
   }
   if (count){
-    velocity.copy(pull.divideScalar(count*dt)).clampLength(0, 6.5);
+    velocity.copy(pull.divideScalar(count*dt)).clampLength(0, 7);
     history.push(velocity.clone());
     if (history.length > 6) history.shift();
   } else {
     if (wasPlanted && history.length){
       const avg = history.reduce((a,v) => a.add(v), V()).divideScalar(history.length);
-      if (avg.length() > 1) velocity.copy(avg.multiplyScalar(1.15)).clampLength(0, 6.5);
+      if (avg.length() > 1) velocity.copy(avg.multiplyScalar(JUMP_BOOST)).clampLength(0, 7);
       history.length = 0;
     }
     velocity.y = Math.max(-8, velocity.y - 9.8*dt);
   }
   wasPlanted = count > 0;
 
+  stickMove(dt);
   const step = velocity.clone().multiplyScalar(dt/4);
   for (let i=0;i<4;i++){
     rig.position.add(step);
@@ -301,6 +367,19 @@ function movePlayer(dt){
     if (!count && hit.normal.y > 0.7){
       velocity.x *= Math.exp(-3*dt); velocity.z *= Math.exp(-3*dt);
     }
+  }
+}
+
+function stickMove(dt){
+  const session = renderer.xr.getSession && renderer.xr.getSession();
+  if (!session || !STICK_SPEED) return;
+  for (const source of session.inputSources){
+    if (source.handedness !== 'left' || !source.gamepad) continue;
+    const x = source.gamepad.axes[2] || 0, y = source.gamepad.axes[3] || 0;
+    if (Math.hypot(x,y) < 0.2) continue;
+    const forward = camera.getWorldDirection(V()).setY(0).normalize();
+    const right = V(-forward.z, 0, forward.x);
+    rig.position.addScaledVector(forward, -y*STICK_SPEED*dt).addScaledVector(right, x*STICK_SPEED*dt);
   }
 }
 
@@ -344,6 +423,7 @@ renderer.setAnimationLoop(ms => {
 
   if (renderer.xr.isPresenting && camera.position.lengthSq() > 0){
     if (resetAt){
+      if (scare) updateScare(dt);
       if (now > resetAt) newRound(now);
     } else {
       movePlayer(dt);
@@ -353,15 +433,13 @@ renderer.setAnimationLoop(ms => {
 
       const head = headWorld();
       const flat = Math.hypot(head.x - keeper.position.x, head.z - keeper.position.z);
-      if (now > safeUntil && flat < 0.9 && head.y < 2.8){
-        red.visible = true;
-        resetAt = now + 3;
-        say('THE KEEPER GOT YOU');
-        tone(1400, 1.2, 0.6, 'sawtooth', 90);
-        tone(1100, 1.2, 0.5, 'square', 60);
+      if (now > safeUntil && flat < 0.85 && head.y - keeper.position.y < 2.6){
+        resetAt = now + 2.8;
+        startScare();
+        say(MONSTER_NAME + ' GOT YOU');
       }
     }
-    hands.forEach(h => { h.model.visible = !!h.live; h.model.position.copy(h.pos); });
+    hands.forEach(h => { h.model.visible = !!h.live && !scare; h.model.position.copy(h.pos); });
   }
   renderer.render(scene, camera);
 });
@@ -380,7 +458,7 @@ button.onclick = async () => {
     audio.createMediaStreamSource(stream).connect(analyser);
     status.textContent = 'Mic on. Now press ENTER VR.';
   } catch (e) {
-    status.textContent = 'No mic: the Keeper will only hear your hands. Press ENTER VR.';
+    status.textContent = 'No mic: your voice will not speed up the monster. Press ENTER VR.';
   }
   button.remove();
   document.body.appendChild(VRButton.createButton(renderer));
