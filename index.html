@@ -40,6 +40,8 @@ const BODY_DROP = 0.95;       // eye height rests at BODY_DROP + 0.25 metres
 const ARM_LENGTH = 1.35;      // longer ape arms
 const JUMP_BOOST = 1.35;
 const STICK_SPEED = 2.2;      // left thumbstick backup, 0 turns it off
+const APE_FUR = 0x6b4328;
+const APE_SKIN = 0xc49a78;
 const MONSTER_NAME = 'THE STITCHED';
 const MONSTER_SKIN = 0x2a1d24;
 const EYE_COLOR = 0xff1808;
@@ -103,16 +105,71 @@ function closestHit(p, radius){
 }
 
 // ---------- Hands ----------
+function makeApeHand(side){
+  const hand = new THREE.Group();
+  const add = (w,h,d,color,x,y,z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color));
+    m.position.set(x,y,z); hand.add(m); return m;
+  };
+  add(0.11,0.055,0.11, APE_FUR, 0,0,0);                    // back of hand
+  add(0.095,0.02,0.095, APE_SKIN, 0,-0.035,0);             // palm
+  for (let f=0; f<4; f++) add(0.022,0.03,0.085, APE_SKIN, -0.04 + f*0.027, -0.01, -0.095);
+  add(0.03,0.032,0.07, APE_SKIN, -side*0.075, -0.015, -0.02).rotation.y = side*0.6;   // thumb
+  return hand;
+}
+
 const hands = [0,1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   rig.add(grip);
-  const model = new THREE.Mesh(new THREE.SphereGeometry(HAND_R,12,10), mat(0x8a5a38));
+  const model = makeApeHand(i ? 1 : -1);
   scene.add(model);
   const hand = {grip, model, pos:V(), normal:V(), planted:false, ready:false, speed:0, last:V()};
-  grip.addEventListener('connected', () => { hand.ready = false; hand.live = true; });
+  grip.addEventListener('connected', e => {
+    hand.ready = false; hand.live = true;
+    const which = e?.data?.handedness;
+    hand.side = which === 'left' ? -1 : which === 'right' ? 1 : 0;
+    if (hand.side) model.scale.set(hand.side === (i ? 1 : -1) ? 1 : -1, 1, 1);
+  });
   grip.addEventListener('disconnected', () => { hand.live = false; hand.planted = false; });
   return hand;
 });
+
+// ---------- Your ape body ----------
+const UP = V(0,1,0);
+const limbs = [0,1].map(() => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.075,1,8), mat(APE_FUR));
+  scene.add(m); return m;
+});
+const torso = new THREE.Group();
+[[0.42,0.36,0.24,APE_FUR,0,-0.45,0.1], [0.3,0.26,0.03,APE_SKIN,0,-0.45,-0.035],
+ [0.3,0.24,0.2,APE_FUR,0,-0.74,0.12]].forEach(([w,h,d,color,x,y,z]) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color));
+  m.position.set(x,y,z); torso.add(m);
+});
+scene.add(torso);
+
+function updateBody(){
+  const head = camera.position.clone().add(rig.position);
+  const look = camera.getWorldDirection(V()).setY(0);
+  if (look.lengthSq() > 0.05) torso.rotation.y = Math.atan2(-look.x, -look.z);
+  torso.position.copy(head);
+  const yaw = torso.rotation.y;
+  hands.forEach((h,i) => {
+    const side = i ? 1 : -1;
+    // controller 0 is not always the left one, so pick the shoulder by where the hand is
+    const offset = h.pos.clone().sub(head);
+    const across = offset.x*Math.cos(yaw) - offset.z*Math.sin(yaw);
+    const s = h.side || (across < 0 ? -1 : 1);
+    const shoulder = V(head.x + Math.cos(yaw)*0.24*s, head.y - 0.33, head.z - Math.sin(yaw)*0.24*s);
+    const arm = h.pos.clone().sub(shoulder);
+    const length = arm.length();
+    limbs[i].visible = !!h.live && !scare && length > 0.02;
+    if (!limbs[i].visible) return;
+    limbs[i].position.copy(shoulder).addScaledVector(arm, 0.5);
+    limbs[i].scale.set(1, length, 1);
+    limbs[i].quaternion.setFromUnitVectors(UP, arm.normalize());
+  });
+}
 
 // ---------- Sound ----------
 let audio, analyser, micData, deafUntil = 0;
@@ -439,7 +496,8 @@ renderer.setAnimationLoop(ms => {
         say(MONSTER_NAME + ' GOT YOU');
       }
     }
-    hands.forEach(h => { h.model.visible = !!h.live && !scare; h.model.position.copy(h.pos); });
+    hands.forEach(h => { h.model.visible = !!h.live && !scare; h.model.position.copy(h.pos); h.model.quaternion.copy(h.grip.quaternion); });
+    updateBody();
   }
   renderer.render(scene, camera);
 });
