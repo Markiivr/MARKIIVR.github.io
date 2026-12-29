@@ -24,8 +24,8 @@
   <h1>MONKII</h1>
   <p>Open this page in the Meta Quest browser. Clear a safe space and keep your boundary on.</p>
   <p>Move with your arms: reach down, touch the floor, pull back, lift.</p>
-  <p>In the lobby, tap a game mode: NORMAL, BE THE MONSTER or FLOOR IS LAVA. Earn coins and spend them in the shop.</p>
-  <p>To play with friends, type the same room code and tap JOIN. Squeeze the controller buttons to curl your fingers.</p>
+  <p>Tap a game mode, choose PUBLIC or PRIVATE, then vote for a map.</p>
+  <p>For friends only: everyone types the same code and taps JOIN, then picks PRIVATE.</p>
   <p>Horror with loud sounds and jump scares. Your mic is only used to measure volume and is never recorded or sent.</p>
   <button id="start">Start</button>
   <p id="status"></p>
@@ -38,15 +38,16 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ===== CHANGE THESE TO CUSTOMISE =====
-const HEAD_HEIGHT = 0.8;      // lower = easier to touch the floor
-const ARM_LENGTH = 1.55;      // higher = longer arms
+const HEAD_HEIGHT = 0.7;      // lower = easier to touch the floor
+const ARM_LENGTH = 1.2;       // higher = longer arms
 const JUMP_BOOST = 1.35;
 const MONSTER_NAME = 'THE STITCHED', MONSTER_SKIN = 0x2a1d24, EYE_COLOR = 0xff1808;
 const MONSTER_START_SPEED = 1.4, MONSTER_TOP_SPEED = 3.0;
 
 const HAND_R = 0.07, BODY_R = 0.22, BODY_DROP = HEAD_HEIGHT - BODY_R;
-const LOBBY_X = 40, LAVA_X = -40;     // maps sit far apart
+const LOBBY_X = 0, LAVA_X = 0;        // only one map is shown at a time
 const GAMES = {survive:'NORMAL', hunt:'BE THE MONSTER', lava:'FLOOR IS LAVA'};
+const MAPS = {survive:['reactor','town'], hunt:['backrooms','tramp'], lava:['cave','furnace']};
 const FURS = [['BROWN',0x7a4e30,0],['BLACK',0x34302e,40],['SILVER',0xb9bec4,80],
               ['RED',0xb0402a,80],['BLUE',0x3f6fb5,120],['GOLD',0xe0b13c,250]];
 const HATS = [['NO HAT',0],['SANTA',60],['TOP HAT',100],['HORNS',140],['CROWN',300]];
@@ -57,6 +58,18 @@ try {
   const d = JSON.parse(localStorage.getItem('monkii-save'));
   if (d && Array.isArray(d.furs) && Array.isArray(d.hats)) save = {...save, ...d};
 } catch (e) {}
+save.name ||= 'APE' + Math.floor(100 + Math.random()*900);
+// The developer link unlocks everything on the headset that opens it
+const devKey = new URLSearchParams(globalThis.location?.search || '').get('dev');
+if (devKey && globalThis.crypto?.subtle){
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(devKey));
+  if ([...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,'0')).join('') === '79a4827b2a6411b5afe715f34e6de7c378572cfdfff6543a7e0d60a160f3baf0'){
+    save.dev = true;
+    if (save.name.startsWith('APE')) save.name = 'MARKIIVR';
+    try { localStorage.setItem('monkii-save', JSON.stringify(save)); } catch (e) {}
+    window.history.replaceState(null, '', location.pathname);
+  }
+}
 const persist = () => { try { localStorage.setItem('monkii-save', JSON.stringify(save)); } catch (e) {} };
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
 const UP = V(0,1,0);
@@ -115,6 +128,21 @@ function paint(kind){
       for (let row=0;row<8;row++) for (let col=-1;col<4;col++)
         rect(['#5a6064','#52575b','#62686a'][(row+col+9)%3], col*64 + (row%2)*32 + 2, row*32 + 2, 60, 28);
       speckle(500, ['#3b3f41','#70767a'], 3);
+    } else if (kind === 'metal'){
+      rect('#8d979d',0,0,256,256);
+      for (let i=0;i<256;i+=128){ rect('#4c555a',0,i,256,4); rect('#4c555a',i,0,4,256); }
+      for (let x=14;x<256;x+=128) for (let y=14;y<256;y+=128) for (const [a,b] of [[0,0],[96,0],[0,96],[96,96]]) rect('#d5dde2',x+a,y+b,6,6);
+      speckle(500, ['#79838a','#9aa4aa'], 3);
+    } else if (kind === 'yellow'){
+      rect('#d9c86a',0,0,256,256);
+      for (let x=0;x<256;x+=32){ rect('#c4b256',x,0,5,256); rect('#cdbc5e',x+16,0,2,256); }
+      speckle(500, ['#c9b85a','#e2d27a'], 2);
+    } else if (kind === 'carpet'){
+      rect('#9c8c4a',0,0,256,256); speckle(3000, ['#8a7a3c','#b0a05a','#7c6e36'], 3);
+    } else if (kind === 'tile'){
+      rect('#d8d4bc',0,0,256,256); rect('#8f8a70',0,0,256,4); rect('#8f8a70',0,0,4,256); speckle(400, ['#c4c0a8'], 3);
+    } else if (kind === 'house'){
+      rect('#e8e0d8',0,0,256,256); for (let y=0;y<256;y+=32) rect('#a89c92',0,y,256,4);
     } else if (kind === 'fur'){
       rect('#d8d8d8',0,0,256,256);
       for (let i=0;i<2600;i++) rect(['#ffffff','#b0b0b0','#8e8e8e','#ececec'][i%4], Math.random()*256, Math.random()*256, 1.5, 5+Math.random()*9);
@@ -214,34 +242,32 @@ const sfx = {
   key:() => tone(880, 0.06, 0.15, 'square'),
   grab:() => { tone(700, 0.12, 0.2); tone(1050, 0.15, 0.2, 'sine', null, 0.08); },
   bank:() => [523,659,784].forEach((f,i) => tone(f, 0.25, 0.2, 'sine', null, i*0.09)),
-  win:() => [523,659,784,1047,784,1047].forEach((f,i) => tone(f, 0.3, 0.2, 'triangle', null, i*0.15)),
+  win:() => [523,659,784,1047,784,1047].forEach((f,i) => tone(f, 0.25, 0.08, 'triangle', null, i*0.15)),
   join:() => { tone(440, 0.12, 0.2); tone(660, 0.18, 0.2, 'sine', null, 0.12); },
   leave:() => { tone(660, 0.12, 0.2); tone(330, 0.2, 0.2, 'sine', null, 0.12); },
   error:() => tone(150, 0.35, 0.25, 'sawtooth'),
   count:() => tone(600, 0.15, 0.25, 'square'),
   go:() => tone(900, 0.5, 0.3, 'square'),
   coin:() => { tone(990, 0.1, 0.2, 'square'); tone(1320, 0.25, 0.2, 'square', null, 0.08); },
-  burn:() => { rustle(3000, 1.2, 0.5); tone(220, 0.8, 0.3, 'sawtooth', 60); },
-  scream:() => { tone(1500,1.6,0.7,'sawtooth',120); tone(1130,1.6,0.6,'square',75);
-                 tone(95,1.8,0.8,'sawtooth',35); rustle(1800,1.5,0.6); }
+  burn:() => { rustle(3000, 0.8, 0.1); tone(220, 0.6, 0.08, 'sawtooth', 60); },
+  scream:() => { tone(900,0.9,0.11,'sawtooth',120); tone(95,1.1,0.16,'sawtooth',35); rustle(1500,0.8,0.09); },
+  caught:() => tone(300,0.3,0.09,'triangle',120),
+  boing:() => tone(140,0.25,0.15,'sine',420)
 };
 
 // ---------- Solids ----------
-const solids = [];
 function solid(group, x,y,z,w,h,d,color,kind='stone'){
   const surface = color === null ? null :
-    kind === 'snow' ? 'snow' : h >= 4 ? (group === arena ? 'brick' : 'wood') :
-    group === arena ? (kind === 'wood' ? 'wood' : 'floor') : null;
+    ['metal','yellow','carpet','snow'].includes(kind) ? kind : kind === 'house' || kind === 'tramp' || kind === 'pad' ? null :
+    h >= 4 ? (group === arena ? 'brick' : 'wood') : group === arena ? (kind === 'wood' ? 'wood' : 'floor') : null;
   if (surface) textured(group, surface, x,y,z,w,h,d);
   else if (color !== null) piece(group, cube(w,h,d), color, x,y,z);
   const box = new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d));
-  box.kind = kind; box.inArena = group === arena;
-  solids.push(box);
+  box.kind = kind; (group.userData.solids ||= []).push(box);
   return box;
 }
 
-// ---------- Chase map ----------
-solid(arena, 0,-0.5,0, 18,1,18, 0x3a3630);
+// ---------- The furnace (lava map) ----------
 solid(arena, 0,2.5,-9, 18,5,0.6, 0x4a4f52);
 solid(arena, 0,2.5, 9, 18,5,0.6, 0x4a4f52);
 solid(arena, -9,2.5,0, 0.6,5,18, 0x43484b);
@@ -328,72 +354,133 @@ function label(group, w,h,x,y,z, px=512, py=128){
   };
   return m;
 }
-const arenaSign = label(arena, 4,1, 0,3.3,-8.65);
 
-// Everything you can tap with a hand
+// ---------- Lobby buttons, keyboard, menus and shop ----------
 const buttons = [];
-function button(x,y,z,w,d,turn,lines,action,group=lobby){
+function button(x,y,z,w,d,turn,lines,action){
   const px = 256, py = Math.max(64, Math.round(px*d/w));
-  const m = label(group, w,d,x,y,z, px,py);
+  const m = label(lobby, w,d,x,y,z, px,py);
   m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI/2, turn, 0);
   m.say(...lines);
   const sideways = Math.abs(Math.sin(turn)) > 0.5;
-  const b = {mesh:m, x, y, z, hx:(sideways?d:w)/2 + 0.02, hz:(sideways?w:d)/2 + 0.02, action};
+  const b = {mesh:m, x, y, z, hx:(sideways?d:w)/2 + 0.012, hz:(sideways?w:d)/2 + 0.012, action};
   buttons.push(b);
   return b;
 }
 
-// small keyboard, behind the spawn point
-const KX = L, KZ = 2.1;
-solid(lobby, KX,0.17,KZ, 1.2,0.34,0.66, 0x2b211b, 'wood');
+// keyboard, behind the spawn point
+const KZ = 1.9;
+solid(lobby, 0,0.17,KZ, 0.96,0.34,0.56, 0x2b211b, 'wood');
 [['1','2','3','4','5','6','7','8','9','0'], ['Q','W','E','R','T','Y','U','I','O','P'],
- ['A','S','D','F','G','H','J','K','L'], ['Z','X','C','V','B','N','M','DEL'], ['JOIN','LEAVE']]
+ ['A','S','D','F','G','H','J','K','L'], ['Z','X','C','V','B','N','M','DEL'], ['JOIN','LEAVE','NAME']]
 .forEach((row, r) => row.forEach((name, i) => {
-  const wide = r === 4, gap = wide ? 0.34 : 0.112;
-  button(KX - (i - (row.length-1)/2)*gap, 0.345, KZ - 0.23 + (4-r)*0.115,
-         wide ? 0.28 : 0.1, 0.1, Math.PI, [name], () => pressKey(name));
+  const wide = r === 4, gap = wide ? 0.25 : 0.088;
+  button(-(i - (row.length-1)/2)*gap, 0.345, KZ - 0.19 + (4-r)*0.095,
+         wide ? 0.21 : 0.078, 0.082, Math.PI, [name], () => pressKey(name));
 }));
-const screen = label(lobby, 1.6,0.64, KX,1.15,4.66, 640,256);
-screen.rotation.y = Math.PI;
-
-// three game mode pedestals in front of the mirror
-Object.entries(GAMES).forEach(([game, title], i) => {
-  const x = L + (i-1)*0.85, z = -1.3;
-  const color = [0xc0282a, 0x6a2a9a, 0xe06a10][i];
-  solid(lobby, x,0.17,z, 0.55,0.34,0.4, color, 'wood');
-  piece(lobby, cube(0.6,0.03,0.45), 0xc9a227, x,0.335,z);
-  const words = title.split(' ');
-  button(x,0.355,z, 0.5,0.34, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words,
-         () => chooseGame(game));
-});
-
-// shop counter on the left wall
-const SX = L-3.2;
-solid(lobby, SX,0.17,0.3, 0.7,0.34,2.0, 0x4a2a1c, 'wood');
-const shopSign = label(lobby, 1.8,0.7, L-4.68,1.3,0.3, 640,256);
-shopSign.rotation.y = Math.PI/2;
-function shopText(list, owned, chosen, i){
-  const name = list[i][0], price = list[i][list[i].length-1];
-  return [name, chosen === i ? 'WEARING' : owned.includes(i) ? 'OWNED' : price + ' COINS'];
+function pressKey(name){
+  if (name === 'DEL') net.code = net.code.slice(0,-1);
+  else if (name === 'JOIN'){ if (net.code) return joinRoom(net.code); sfx.error(); }
+  else if (name === 'LEAVE'){ leaveRoom(); sfx.leave(); net.code = ''; net.status = 'LEFT THE ROOM'; }
+  else if (name === 'NAME'){
+    if (!net.code) return setStatus('TYPE YOUR NAME, THEN TAP NAME');
+    save.name = net.code; net.code = ''; persist(); dressUp(); net.status = 'NAME SAVED';
+  }
+  else if (net.code.length < 8) net.code += name;
+  showScreen();
 }
+
+const screen = label(lobby, 1.6,0.64, 0,1.15,4.66, 640,256);
+screen.rotation.y = Math.PI;
+const board = label(lobby, 2.6,0.65, 0,2.4,-4.62, 1024,256);
+const banner = label(camera, 0.55,0.07, 0,0.2,-0.8, 512,64);
+banner.material.depthTest = false; banner.renderOrder = 10; banner.visible = false;
+
+// the three modes
+let choice = null, choiceType = '';
+Object.entries(GAMES).forEach(([game, title], i) => {
+  const x = (i-1)*0.62, z = -1.3;
+  solid(lobby, x,0.17,z, 0.5,0.34,0.36, [0xc0282a,0x6a2a9a,0xe06a10][i], 'wood');
+  const words = title.split(' ');
+  button(x,0.345,z, 0.46,0.32, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words, () => {
+    if (M.phase !== 'idle') return setStatus('A GAME IS ALREADY QUEUED');
+    choice = game; choiceType = {survive:'classic', hunt:'one', lava:'survive'}[game];
+    setStatus(title + ': PICK AND PRESS PLAY');
+  });
+});
+solid(lobby, 0,0.17,-0.68, 1.5,0.34,0.44, 0x2b211b, 'wood');
+const TYPES = {survive:[], hunt:[['one','1 MONSTER'],['two','2 MONSTERS'],['infect','INFECTION']], lava:[['survive','SURVIVE'],['tag','TAG']]};
+const typeButtons = [];
+for (const [game,list] of Object.entries(TYPES)) list.forEach(([type,title], i) => {
+  const b = button((i-(list.length-1)/2)*0.47, 0.345, -0.79, 0.44,0.17, 0, [title], () => { choiceType = type; });
+  typeButtons.push({b, game, type});
+});
+function queue(isPublic){
+  const wanted = {game:choice, type:choiceType};
+  choice = null;
+  if (isPublic) return findPublic(wanted);
+  if (net.isPublic) leaveRoom();
+  if (net.room) return act({t:'queue', ...wanted});
+  net.status = 'SOLO GAME (JOIN A CODE TO BRING FRIENDS)';
+  act({t:'queue', ...wanted}); showScreen();
+}
+const publicButton = button(-0.36,0.345,-0.57, 0.66,0.18, 0, ['PUBLIC'], () => queue(true));
+const privateButton = button(0.36,0.345,-0.57, 0.66,0.18, 0, ['PRIVATE / SOLO'], () => queue(false));
+const votes = [-1,1].map((s,i) => button(s*0.36,0.345,-0.74, 0.68,0.24, 0, ['MAP'], () => act({t:'vote', v:i})));
+const stopButton = button(0,0.345,-0.53, 0.6,0.13, 0, ['STOP / LEAVE'], () => {
+  if (net.room) leaveRoom(); else resetMatch();
+  net.status = 'PICK A GAME'; showScreen();
+});
+let boardText = '';
+function updateLobby(){
+  const voting = M.phase === 'vote', picking = M.phase === 'idle' && !!choice;
+  typeButtons.forEach(t => {
+    t.b.mesh.visible = picking && t.game === choice;
+    t.b.mesh.material.color.set(t.type === choiceType ? 0x60ff80 : 0xffffff);
+  });
+  publicButton.mesh.visible = privateButton.mesh.visible = picking;
+  stopButton.mesh.visible = M.phase !== 'idle';
+  votes.forEach((b,i) => {
+    b.mesh.visible = voting;
+    if (!voting) return;
+    const count = Object.values(M.votes).filter(v => v === i).length;
+    const text = worlds[MAPS[M.game][i]].title + ':' + count;
+    if (b.text !== text){ b.text = text; b.mesh.say(worlds[MAPS[M.game][i]].title, 'VOTES: ' + count); }
+  });
+  const left = Math.ceil(M.end - clock);
+  const lines = voting ? [GAMES[M.game] + ' - VOTE FOR A MAP', `STARTS IN ${left}s   PLAYERS: ${net.others.size+1}/15`]
+    : M.phase === 'play' ? ['ROUND IN PROGRESS', 'YOU JOIN THE NEXT ONE'] : ['MONKII', lastResult || 'TAP A GAME MODE'];
+  if (voting && left <= 3 && left > 0 && left !== lastCount){ lastCount = left; sfx.count(); }
+  if (boardText !== lines.join()){ boardText = lines.join(); board.say(...lines); }
+}
+function showScreen(){
+  screen.say((net.code || '________'), net.status, `NAME: ${save.name}`, `PLAYERS: ${net.others.size + 1}/15`);
+}
+
+// shop on the left wall
+const SX = -3.2;
+solid(lobby, SX,0.17,0.3, 0.7,0.34,2.0, 0x4a2a1c, 'wood');
+const shopSign = label(lobby, 1.8,0.7, -4.68,1.3,0.3, 640,256);
+shopSign.rotation.y = Math.PI/2;
 const shopTiles = [];
 [[FURS,'furs','fur',SX+0.17], [HATS,'hats','hat',SX-0.17]].forEach(([list,ownedKey,key,x]) =>
   list.forEach((item, i) => {
+    const price = item[item.length-1];
     const b = button(x, 0.345, 0.3 + (i-(list.length-1)/2)*0.32, 0.3,0.28, Math.PI/2, [item[0]], () => {
-      const price = item[item.length-1];
-      if (!save[ownedKey].includes(i)){
+      if (!save.dev && !save[ownedKey].includes(i)){
         if (save.coins < price){ sfx.error(); return shopMessage('NOT ENOUGH COINS'); }
         save.coins -= price; save[ownedKey].push(i);
       }
       save[key] = i; persist(); sfx.coin(); shopMessage('LOOKING GOOD'); dressUp();
     });
-    shopTiles.push(() => b.mesh.say(...shopText(list, save[ownedKey], save[key], i)));
+    shopTiles.push(() => b.mesh.say(item[0],
+      save[key] === i ? 'WEARING' : save.dev || save[ownedKey].includes(i) ? 'OWNED' : price + ' COINS'));
   }));
 function shopMessage(text='SHOP'){
-  shopSign.say(text, 'COINS: ' + save.coins, 'PLAY GAMES TO EARN MORE');
+  shopSign.say(text, save.dev ? 'COINS: UNLIMITED' : 'COINS: ' + save.coins, 'PLAY GAMES TO EARN MORE');
   shopTiles.forEach(f => f());
 }
-function earn(n){ n = Math.floor(n); if (n > 0){ save.coins += n; persist(); shopMessage(); } }
+function earn(n){ n = Math.floor(n); if (n > 0 && !save.dev){ save.coins += n; persist(); } }
 shopMessage();
 
 // ---------- Details: lobby ----------
@@ -469,13 +556,6 @@ for (const x of [-8.6,8.6]) for (let z=-6;z<=6;z+=4){                // pillars 
   piece(arena, ball(0.11), 0xff2a1a, x*0.97,3.1,z, true);
   piece(arena, ring(0.14,0.018,10), 0x1a1a1a, x*0.97,3.1,z).rotation.x = 1.57;
 }
-for (let i=0;i<90;i++){                                              // rubble
-  const r = 0.03 + Math.random()*0.08;
-  piece(arena, cube(r,r*0.5,r*1.4), i%3 ? 0x4a453e : 0x6a6258, Math.random()*17-8.5, r*0.25, Math.random()*17-8.5)
-    .rotation.y = Math.random()*3;
-}
-for (const [x,z,r] of [[-1,2,0.7],[4,-2,0.45],[-6,3,0.55],[1,7,0.4]])     // dark stains
-  piece(arena, tube(r,r,0.004,18), 0x1c0d0b, x,0.004,z);
 for (let i=0;i<40;i++){                                              // hanging chains
   const link = piece(arena, ring(0.07,0.016,10), 0x777b80, [-1.5,2.2,6,-5][i%4], 5 - Math.floor(i/4)*0.12, [3,-3,4,0][i%4]);
   link.rotation.y = Math.floor(i/4)%2 * 1.57;
@@ -483,56 +563,21 @@ for (let i=0;i<40;i++){                                              // hanging 
 // stars and moon over the open roof
 for (let i=0;i<220;i++){
   const a = Math.random()*6.28, r = 6 + Math.random()*14;
-  for (const [group,cx] of [[arena,0],[lobby,L]]) if (group === arena || i < 90)
+  for (const [group,cx] of [[arena,0],[lobby,0]]) if (group === arena || i < 90)
     piece(group, cube(0.04,0.04,0.04), 0xbfd0ff, cx+Math.cos(a)*r, 9+Math.random()*9, Math.sin(a)*r, true);
 }
 piece(arena, ball(0.9), 0xe8ecd0, -10,14,-14, true);
 
 // ---------- Lava cave ----------
-const X = LAVA_X;
+const X = 0;
+lavaMap.userData.solids = [];
 for (const [dx,dz,w,d] of [[0,-12,24,0.8],[0,12,24,0.8],[-12,0,0.8,24],[12,0,0.8,24]])
-  solids.push((textured(lavaMap, 'rock', X+dx,3,dz, w,6,d), new THREE.Box3().setFromCenterAndSize(V(X+dx,3,dz), V(w,6,d))));
+  lavaMap.userData.solids.push((textured(lavaMap, 'rock', X+dx,3,dz, w,6,d), new THREE.Box3().setFromCenterAndSize(V(X+dx,3,dz), V(w,6,d))));
 const lavaTexture = paint('lava'); lavaTexture.repeat.set(5,5);
-const lava = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
-lava.rotation.x = -Math.PI/2; lava.position.set(X,0,0); lava.userData.moves = true; lavaMap.add(lava);
 for (let i=0;i<60;i++){                                        // stalagmites around the edge
   const a = i/60*6.28, r = 10 + (i%3)*0.5;
   piece(lavaMap, cone(0.3+(i%4)*0.14, 1+(i%5)*0.7, 7), [0x2c2422,0x3a302c,0x221b1a][i%3], X+Math.cos(a)*r, 0.5+(i%5)*0.3, Math.sin(a)*r);
 }
-const platforms = [];
-function platform(x,z,w,d,top,index){
-  const g = new THREE.Group(); g.position.set(X+x, 0, z); lavaMap.add(g);
-  textured(g, 'rock', 0,top-0.25,0, w,0.5,d);
-  const rim = moving(piece(g, cube(w+0.08,0.06,d+0.08), 0x8a7a70, 0,top-0.04,0));
-  piece(g, tube(w*0.22,w*0.12,top,7), 0x241d1b, 0,top/2-0.3,0);
-  const box = new THREE.Box3().setFromCenterAndSize(V(X+x, top-0.25, z), V(w,0.5,d));
-  box.kind = 'stone'; solids.push(box);
-  platforms.push({g, rim, box, top, index, drop:0});
-}
-platform(0,0,2.4,2.4,1.0,0);
-[[0,-2.4],[1.9,-3.9],[4.1,-3.3],[5.2,-1.1],[4.3,1.4],[2.5,2.9],[0.1,3.4],[-2.3,2.8],[-4.2,1.2],
- [-4.9,-1.2],[-3.7,-3.4],[-1.7,-4.3],[2.3,-0.4],[-2.4,0.1],[0.2,-6.2],[6.6,1.4],[-6.6,0.6],[0,6]]
-  .forEach(([x,z],i) => platform(x,z, 1.3,1.3, 1.0 + [0,0.25,0.45,0.15][i%4], i+1));
-
-// Platforms sink on a timer everyone shares, getting faster as the round goes on
-function movePlatforms(t, dt){
-  for (const p of platforms){
-    const period = Math.max(7, 13 - t*0.04);
-    const phase = (t + p.index*3.7) % period;
-    const calm = t < (p.index ? 6 : 12);
-    const warn = !calm && phase > period-4.2 && phase < period-2.8;
-    const down = !calm && phase >= period-2.8;
-    const goal = down ? -(p.top + 0.6) : 0;
-    const move = THREE.MathUtils.clamp(goal - p.drop, -3*dt, 3*dt);
-    p.drop += move;
-    p.box.min.y += move; p.box.max.y += move;
-    p.box.sinking = move < 0;
-    p.g.position.y = p.drop;
-    p.g.position.x = (p.box.min.x + p.box.max.x)/2 + (warn ? Math.sin(t*45)*0.025 : 0);
-    p.rim.material = mat(warn ? 0xff3010 : 0x8a7a70);
-  }
-}
-
 // ---------- Sky and glows ----------
 function gradient(stops, radial){
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -556,47 +601,199 @@ glow(lobby, 0xffd060, 0.9, L-3.3,2.62,-3.3);
 glow(lobby, 0xff7a20, 1.4, L+4.1,0.4,-1.5);
 for (let i=0;i<8;i++) glow(lobby, [0xff5050,0x60ff80,0xffd060][i%3], 0.45, L-4.3+i*1.23, 2.6, -4.55);
 for (const x of [-8.3,8.3]) for (let z=-6;z<=6;z+=4) glow(arena, 0xff2010, 1.5, x,3.1,z);
-for (let i=0;i<10;i++) glow(lavaMap, 0xff5a10, 3.5, X+Math.cos(i*0.63)*7, 0.15, Math.sin(i*0.63)*7);
 
-bake(lobby); bake(arena); bake(lavaMap);
-platforms.forEach(p => bake(p.g));
+// ---------- More maps ----------
+const worlds = {};
+function world(key, title, sky, extra={}){
+  const group = new THREE.Group(); scene.add(group); group.userData.solids = [];
+  return worlds[key] = {key, title, group, sky, platforms:[], ...extra};
+}
+Object.assign(worlds, {
+  lobby:{group:lobby, sky:true, platforms:[]},
+  furnace:{key:'furnace', title:'THE FURNACE', group:arena, sky:true, platforms:[], lava:true},
+  cave:{key:'cave', title:'LAVA CAVE', group:lavaMap, sky:true, platforms:[], lava:true}
+});
+function walls(g, kind, color, size=9, h=5){
+  for (const s of [-1,1]){
+    solid(g, 0,h/2,s*size, size*2+0.6,h,0.6, color, kind);
+    solid(g, s*size,h/2,0, 0.6,h,size*2, color, kind);
+  }
+}
+
+// reactor
+{
+  const w = world('reactor','REACTOR', false), g = w.group;
+  solid(g, 0,-0.5,0, 18,1,18, 0x2c3438, 'metal'); walls(g, 'metal', 0x3a454a);
+  solid(g, 0,0.25,0, 3.2,0.5,3.2, 0x22282c, 'metal');
+  solid(g, 0,1.9,0, 1.1,2.8,1.1, null, 'metal');
+  piece(g, tube(0.45,0.45,2.8,20), 0x39ff88, 0,1.9,0, true);
+  for (const y of [0.6,1.3,2.0,2.7,3.3]) piece(g, ring(0.62,0.07,28), 0x5a666c, 0,y,0).rotation.x = 1.57;
+  glow(g, 0x30ff80, 4.5, 0,1.9,0);
+  for (const [x,z] of [[-5,-4],[5,-4],[-5,4],[5,4]]){
+    solid(g, x,0.45,z, 2,0.9,1, 0x4a555c, 'metal');
+    for (let i=0;i<5;i++) piece(g, cube(0.22,0.03,0.16), [0x39ff88,0xffb020,0x30a0ff,0xff4040,0x39ff88][i], x-0.7+i*0.35,0.92,z, true);
+    solid(g, x*1.45,1.0,z*0.45, 1.2,2,1.2, 0x55626a, 'metal');
+  }
+  for (const s of [-1,1]) for (let x=-7;x<=7;x+=3.5){
+    piece(g, tube(0.2,0.2,4.6,12), 0x6b7880, x,2.3,s*8.5);
+    piece(g, ring(0.22,0.05), 0xe8b820, x,1.2,s*8.5).rotation.x = 1.57;
+    piece(g, ball(0.09), 0x39ff88, x+0.9,3.4,s*8.65, true);
+  }
+  for (let i=0;i<48;i++){ const a = i/48*6.283;
+    piece(g, cube(0.3,0.012,0.12), i%2 ? 0xe8b820 : 0x141414, Math.cos(a)*2.4,0.008,Math.sin(a)*2.4).rotation.y = -a; }
+}
+
+// Christmas town, outdoors in the snow
+{
+  const w = world('town','CHRISTMAS TOWN', true, {snows:true}), g = w.group;
+  solid(g, 0,-0.5,0, 22,1,22, 0xdfe8f0, 'snow'); walls(g, 'snow', 0xdfe8f0, 11, 1.6);
+  [[-7,-6,0x9a3b34],[0,-8,0x2f6b4a],[7,-6,0x3a5a8c],[-8,4,0xa8742c],[8,4,0x6a3a6a],[0,8.5,0x9a3b34]].forEach(([x,z,c]) => {
+    solid(g, x,1.1,z, 2.8,2.2,2.2, c, 'house');
+    const roof = piece(g, cone(2.15,1.3,4), 0xf4f8fc, x,2.85,z); roof.rotation.y = 0.785;
+    piece(g, cube(0.3,0.7,0.3), 0x5a3a30, x+0.8,3.0,z);
+    const front = z > 0 ? -1.11 : 1.11;
+    piece(g, cube(0.55,0.95,0.04), 0x4a2a18, x,0.48,z+front);
+    for (const s of [-1,1]){
+      piece(g, cube(0.55,0.55,0.03), 0xffd87a, x+s*0.85,1.15,z+front, true);
+      piece(g, cube(0.6,0.05,0.06), 0x3a2416, x+s*0.85,1.15,z+front);
+      piece(g, cube(0.05,0.6,0.06), 0x3a2416, x+s*0.85,1.15,z+front);
+    }
+    for (let i=0;i<9;i++) piece(g, ball(0.06), [0xff3030,0x50e060,0xffd040][i%3], x-1.28+i*0.32,2.18,z+front, true);
+  });
+  solid(g, 0,0.3,0, 1.6,0.6,1.6, 0x6b4a2b, 'wood');
+  [[1.4,1.4,1.4],[1.05,1.3,2.2],[0.7,1.2,2.95]].forEach(([r,h,y]) => piece(g, cone(r,h,12), 0x14522a, 0,y,0));
+  piece(g, ball(0.18), 0xffe066, 0,3.65,0, true); glow(g, 0xffd060, 1.6, 0,3.65,0);
+  for (let i=0;i<30;i++){ const u = i/30, a = i*2.4, r = 1.3*(1-u)+0.15;
+    piece(g, ball(0.07), [0xff3030,0xffd040,0x40a0ff][i%3], Math.cos(a)*r,0.9+u*2.5,Math.sin(a)*r, true); }
+  for (const [x,z] of [[-3.5,-2.5],[3.5,-2.5],[-3.5,3],[3.5,3]]){
+    piece(g, tube(0.05,0.08,2.2,8), 0x1c1c20, x,1.1,z);
+    piece(g, ball(0.15), 0xffe2a0, x,2.3,z, true); glow(g, 0xffc060, 1.8, x,2.3,z);
+  }
+  for (const [x,z] of [[-5,0],[5,0]]){
+    solid(g, x,0.45,z, 1.6,0.9,1, 0x8a5a34, 'wood');
+    for (const s of [-1,1]) piece(g, tube(0.04,0.04,1,6), 0x3a2416, x+s*0.75,1.35,z);
+    for (let i=0;i<6;i++) piece(g, cube(0.3,0.08,1.15), i%2 ? 0xf4f0e6 : 0xb3202a, x-0.75+i*0.3,1.9,z);
+  }
+  for (const [x,z] of [[-2.5,6],[3,-4.5],[9,-1],[-9,-1.5]]){
+    solid(g, x,0.35,z, 0.7,0.7,0.7, 0xb3202a, 'wood');
+    piece(g, cube(0.73,0.73,0.1), 0xf4f0e6, x,0.35,z);
+  }
+}
+
+// backrooms
+{
+  const w = world('backrooms','BACK ROOMS', false), g = w.group;
+  solid(g, 0,-0.5,0, 18,1,18, 0xa89a58, 'carpet'); walls(g, 'yellow', 0xd6c56a, 9, 3);
+  [[-5,-5,4,0.4],[2,-5,0.4,3],[6,-3,3.5,0.4],[-6,0,0.4,4],[-2,-1.5,3,0.4],[3.5,1,0.4,3.5],
+   [-3,4,0.4,3.5],[1,5,4,0.4],[6,5,0.4,3],[-7,5.5,2.5,0.4],[0,1.8,1,1],[5,-6.5,1,1],[-1,-6,1,1]]
+    .forEach(([x,z,wx,wz]) => solid(g, x,1.5,z, wx,3,wz, 0xd6c56a, 'yellow'));
+  textured(g, 'tile', 0,3.1,0, 18,0.1,18);
+  for (let x=-6;x<=6;x+=4) for (let z=-6;z<=6;z+=4) piece(g, cube(1.1,0.03,0.5), 0xfffbe0, x,3.03,z, true);
+}
+
+// trampoline park
+{
+  const w = world('tramp','TRAMPOLINE PARK', false), g = w.group;
+  solid(g, 0,-0.5,0, 18,1,18, 0x23306a, 'metal'); walls(g, 'metal', 0x2a3a80, 9, 6);
+  const colors = [0xff4060,0xffc020,0x30d070,0x30a0ff];
+  for (let i=0;i<4;i++) for (let j=0;j<4;j++){
+    const x = -5.4+i*3.6, z = -5.4+j*3.6;
+    if ((i+j)%2) continue;
+    solid(g, x,0.08,z, 2.4,0.16,2.4, 0x15151c, 'tramp');
+    for (const s of [-1,1]){
+      piece(g, cube(2.7,0.14,0.2), colors[(i+j*2)%4], x,0.13,z+s*1.28);
+      piece(g, cube(0.2,0.14,2.4), colors[(i+j*2)%4], x+s*1.28,0.13,z);
+    }
+  }
+  for (const [x,z] of [[0,0],[-7,-7],[7,7],[-7,7],[7,-7]]){
+    solid(g, x,0.8,z, 1.6,1.6,1.6, 0x7a3ad0, 'pad');
+    piece(g, cube(1.66,0.18,1.66), 0xffc020, x,1.5,z);
+  }
+  for (let i=0;i<32;i++) for (const s of [-1,1]){
+    piece(g, cube(0.5,0.5,0.06), colors[i%4], -7.8+(i%16)*1.04, 1+Math.floor(i/16)*1.2, s*8.66);
+    piece(g, cube(0.06,0.5,0.5), colors[(i+2)%4], s*8.66, 1+Math.floor(i/16)*1.2, -7.8+(i%16)*1.04);
+  }
+  for (let x=-6;x<=6;x+=4) for (let z=-6;z<=6;z+=6){ piece(g, ball(0.2), 0xffffff, x,5,z, true); glow(g, 0x80a0ff, 2.5, x,5,z); }
+}
+
+// ---------- Lava platforms (used by both lava maps) ----------
+function platform(w, x,z,size,top){
+  const g = new THREE.Group(); g.position.set(x,0,z); w.group.add(g);
+  textured(g, 'rock', 0,top-0.25,0, size,0.5,size);
+  const rim = moving(piece(g, cube(size+0.08,0.06,size+0.08), 0x8a7a70, 0,top-0.04,0));
+  piece(g, tube(size*0.2,size*0.1,top,7), 0x241d1b, 0,top/2-0.3,0);
+  const box = new THREE.Box3().setFromCenterAndSize(V(x,top-0.25,z), V(size,0.5,size));
+  box.kind = 'stone'; w.group.userData.solids.push(box);
+  w.platforms.push({g, rim, box, x, top, index:w.platforms.length, drop:0});
+  bake(g);
+}
+platform(worlds.cave, 0,0,2.4,1.0);
+[[0,-2.4],[1.9,-3.9],[4.1,-3.3],[5.2,-1.1],[4.3,1.4],[2.5,2.9],[0.1,3.4],[-2.3,2.8],[-4.2,1.2],
+ [-4.9,-1.2],[-3.7,-3.4],[-1.7,-4.3],[2.3,-0.4],[-2.4,0.1],[0.2,-6.2],[6.6,1.4],[-6.6,0.6],[0,6]]
+  .forEach(([x,z],i) => platform(worlds.cave, x,z, 1.3, 1.0 + [0,0.25,0.45,0.15][i%4]));
+platform(worlds.furnace, 0,0,2.2,1.0);
+[[2.4,0],[-2.4,0],[0,2.4],[0,-2.4],[4.4,2.4],[-4.4,-2.4],[2.2,-2.6],[-2.2,2.6],[5.6,-1],[-5.6,1],[1.5,5],[-1.5,-6],[6,5.5],[-6.5,6]]
+  .forEach(([x,z],i) => platform(worlds.furnace, x,z, 1.2, 1.0 + [0.1,0.3,0,0.4][i%4]));
+
+function movePlatforms(w, t, dt){       // same timer for everyone
+  for (const p of w.platforms){
+    const period = Math.max(8, 14 - Math.floor(t/30));
+    const phase = (t + p.index*3.7) % period;
+    const calm = t < (p.index ? 7 : 12);
+    const warn = !calm && phase > period-4.4 && phase < period-3;
+    const move = THREE.MathUtils.clamp((!calm && phase >= period-3 ? -(p.top+0.6) : 0) - p.drop, -3*dt, 3*dt);
+    p.drop += move; p.box.min.y += move; p.box.max.y += move;
+    p.box.sinking = move < 0;
+    p.g.position.y = p.drop;
+    p.g.position.x = p.x + (warn ? Math.sin(t*45)*0.025 : 0);
+    p.rim.material = mat(warn ? 0xff3010 : 0x8a7a70);
+  }
+}
+for (const w of [worlds.furnace, worlds.cave]){
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
+  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; w.group.add(sea);
+  for (let i=0;i<8;i++) glow(w.group, 0xff5a10, 3.5, Math.cos(i*0.8)*6, 0.15, Math.sin(i*0.8)*6);
+}
+for (const key of ['reactor','town','backrooms','tramp','furnace','cave','lobby']) bake(worlds[key].group);
+
+// falling snow for the town
+const townSnow = snow.clone(); townSnow.scale.set(2.2,1,2.2); worlds.town.group.add(townSnow);
+const banana = new THREE.Group();
+piece(banana, new THREE.TorusGeometry(0.11,0.04,8,16,2.6), 0xffd420, 0,0,0, true);
+glow(banana, 0xffe060, 0.8, 0,0,0); scene.add(banana);
 
 // ---------- Apes ----------
-const SKIN = 0x4a342c, PAD = 0x8a6250, NAIL = 0x1c1412;
+const SKIN = 0x2e2422, FACE = 0xb08872, BLACK = 0x0c0908;
 const capsule = (r,len) => new THREE.CapsuleGeometry(r,len,4,12);
-const fur = color => cached('f'+color, () => new THREE.MeshLambertMaterial({color, map:paint('fur')}));
 function part(group, geo, material, x,y,z, sx=1,sy=1,sz=1){
   const m = new THREE.Mesh(geo, material);
   m.position.set(x,y,z); m.scale.set(sx,sy,sz); group.add(m); return m;
 }
-function makeApeHand(side, look){
-  const hand = new THREE.Group(), hair = fur(FURS[look.fur][1]);
-  part(hand, ball(0.058), hair, 0,0.006,0.002, 1.12,0.62,1.05);                 // back of the hand
-  part(hand, ball(0.05), mat(SKIN), 0,-0.013,-0.004, 1.08,0.55,1.05);           // palm
-  part(hand, ball(0.022), mat(PAD), -side*0.028,-0.034,0.012, 1,0.55,1.3);      // palm pads
-  part(hand, ball(0.022), mat(PAD), side*0.012,-0.033,-0.02, 1.7,0.5,0.9);
-  part(hand, capsule(0.037,0.07), hair, 0,0,0.082).rotation.x = 1.57;           // wrist
-  for (let i=0;i<11;i++){                                                       // fur tufts
-    const t = part(hand, cone(0.011,0.055,5), hair, Math.cos(i*0.57)*0.04, 0.012+Math.sin(i*0.57)*0.03, 0.095+(i%2)*0.015);
-    t.rotation.x = 1.45;
-  }
+const furColor = look => look.monster ? MONSTER_SKIN : FURS[look.fur][1];
+// Chunky gorilla hands. Yours have jointed fingers; other players' are one solid piece.
+function makeApeHand(side, look, jointed){
+  const hand = new THREE.Group(), hair = mat(furColor(look)), skin = mat(SKIN);
+  part(hand, ball(0.07), hair, 0,0.006,0.005, 1.1,0.68,1.05);
+  part(hand, ball(0.058), skin, 0,-0.018,-0.006, 1.1,0.55,1.05);
   const fingers = [];
-  function finger(x,y,z, turn, size){
-    const root = new THREE.Group(); root.position.set(x,y,z); root.rotation.y = turn; hand.add(root);
-    const bend = new THREE.Group(); root.add(bend);
-    part(bend, ball(0.017*size), hair, 0,0.004,0);                              // knuckle
-    part(bend, capsule(0.0145*size,0.03*size), mat(SKIN), 0,0,-0.022*size).rotation.x = 1.57;
-    const tip = new THREE.Group(); tip.position.z = -0.045*size; bend.add(tip);
-    part(tip, capsule(0.0132*size,0.024*size), mat(SKIN), 0,0,-0.018*size).rotation.x = 1.57;
-    part(tip, ball(0.009*size), mat(NAIL), 0,0.009*size,-0.031*size, 1,0.45,1.4);
-    bake(tip); bake(bend);
-    fingers.push({bend, tip, thumb:size > 1.1});
+  function finger(x,y,z,turn,size){
+    const root = new THREE.Group(); root.position.set(x,y,z); root.rotation.y = turn;
+    const bend = new THREE.Group(), tip = new THREE.Group(); tip.position.z = -0.045*size;
+    part(bend, capsule(0.022*size,0.03*size), hair, 0,0,-0.02*size).rotation.x = 1.57;
+    part(tip, capsule(0.02*size,0.022*size), skin, 0,0,-0.016*size).rotation.x = 1.57;
+    if (jointed){
+      bake(bend); bake(tip); bend.add(tip); root.add(bend); hand.add(root);
+      fingers.push({bend, tip, thumb:size > 1.1});
+    } else for (const [g,shift] of [[bend,0],[tip,-0.045*size]]) for (const m of [...g.children]){
+      const c = part(hand, m.geometry, m.material, x + Math.sin(turn)*(m.position.z+shift), y, z + m.position.z + shift);
+      c.rotation.x = 1.57;
+    }
   }
-  [-0.033,0,0.033].forEach(x => finger(x, 0, -0.048, -x*2, 1.05));
-  finger(-side*0.052, -0.012, 0.004, side*0.95, 1.18);
+  [-0.043,0,0.043].forEach(x => finger(x,0,-0.055, -x*1.6, 1));
+  finger(-side*0.066,-0.016,0.008, side*1.0, 1.15);
   hand.userData.curl = (trigger, grip) => fingers.forEach((f,i) => {
     const c = f.thumb ? Math.max(trigger,grip)*0.6 : i === (side < 0 ? 2 : 0) ? trigger : grip;
-    f.bend.rotation.x = -0.15 - c*1.1; f.tip.rotation.x = -0.2 - c*1.2;
+    f.bend.rotation.x = -0.15 - c*1.1; f.tip.rotation.x = -0.2 - c*1.1;
   });
   hand.userData.curl(0,0);
   return bake(hand);
@@ -614,79 +811,98 @@ function makeHat(kind){
   } else if (kind === 3){
     for (const s of [-1,1]) part(h, cone(0.04,0.17,8), mat(0xe8dcc0), s*0.11,0.19,0).rotation.z = -s*0.55;
   } else if (kind === 4){
-    part(h, tube(0.11,0.1,0.06,20), glowMat(0xf0c030), 0,0.165,0);
-    for (let i=0;i<7;i++){
-      part(h, cone(0.022,0.08,6), glowMat(0xf0c030), Math.cos(i*0.9)*0.098,0.225,Math.sin(i*0.9)*0.098);
-      part(h, ball(0.012), glowMat(i%2 ? 0xd01830 : 0x2060e0), Math.cos(i*0.9+0.45)*0.106,0.165,Math.sin(i*0.9+0.45)*0.106);
-    }
+    part(h, tube(0.11,0.1,0.06,20), glowMat(0xf0c030), 0,0.175,0);
+    for (let i=0;i<7;i++) part(h, cone(0.022,0.08,6), glowMat(0xf0c030), Math.cos(i*0.9)*0.098,0.235,Math.sin(i*0.9)*0.098);
   }
   return bake(h);
 }
-function makeApeHead(look){                   // faces -z
-  const head = new THREE.Group(), hair = fur(FURS[look.fur][1]);
-  part(head, ball(0.15), hair, 0,0,0.01, 1,1.05,1);
-  part(head, ball(0.1), hair, 0,0.075,0.02, 1,1,1);                            // crest
-  part(head, ball(0.09), mat(PAD), 0,-0.055,-0.085, 1.15,0.8,0.95);            // muzzle
-  part(head, capsule(0.026,0.11), mat(SKIN), 0,0.05,-0.12).rotation.z = 1.57;  // brow ridge
+function makeApeHead(look){                  // faces -z
+  const head = new THREE.Group(), hair = mat(furColor(look));
+  part(head, ball(0.145), hair, 0,0.01,0.01, 1,1.08,1);
+  part(head, ball(0.08), hair, 0,0.09,0.015);
+  part(head, ball(0.1), mat(FACE), 0,-0.01,-0.075, 1.1,1,0.68);      // face plate
+  part(head, ball(0.072), mat(FACE), 0,-0.058,-0.11, 1.2,0.75,0.85); // muzzle
+  part(head, capsule(0.02,0.11), hair, 0,0.055,-0.13).rotation.z = 1.57;
   for (const s of [-1,1]){
-    part(head, ball(0.028), mat(SKIN), s*0.05,0.018,-0.115, 1.2,1,0.7);
-    part(head, ball(0.018), glowMat(0xf6efe2), s*0.048,0.018,-0.136, 1.15,0.85,0.6);
-    part(head, ball(0.01), glowMat(0x3a1c08), s*0.047,0.018,-0.149);
-    part(head, ball(0.004), glowMat(0xffffff), s*0.044,0.023,-0.159);
-    part(head, ball(0.01), mat(NAIL), s*0.022,-0.035,-0.17, 1,0.7,0.7);
-    part(head, ring(0.035,0.016,14), hair, s*0.152,0.01,0.01).rotation.y = 1.57;
-    part(head, ball(0.028), mat(PAD), s*0.152,0.01,0.01, 0.4,1,1);
+    part(head, ball(0.022), glowMat(BLACK), s*0.043,0.018,-0.14, 1,1.15,0.6);
+    part(head, ball(0.006), glowMat(0xffffff), s*0.038,0.027,-0.156);
+    part(head, ball(0.009), mat(BLACK), s*0.02,-0.038,-0.171);
+    part(head, ball(0.038), hair, s*0.148,0.02,0.01, 0.55,1,1);
+    part(head, ball(0.022), mat(FACE), s*0.165,0.02,0, 0.45,1,1);
   }
-  part(head, capsule(0.006,0.07), mat(NAIL), 0,-0.078,-0.166).rotation.z = 1.57;
+  part(head, capsule(0.005,0.06), mat(BLACK), 0,-0.082,-0.17).rotation.z = 1.57;
   bake(head);
   if (look.hat) head.add(makeHat(look.hat));
   return head;
 }
-function makeTorso(look){                      // no legs
-  const t = new THREE.Group(), hair = fur(FURS[look.fur][1]);
-  part(t, ball(0.19), hair, 0,-0.36,0.11, 1.2,0.95,0.85);
-  part(t, ball(0.13), hair, 0,-0.54,0.12, 1,1.1,0.85);
-  for (const s of [-1,1]){
-    part(t, ball(0.09), hair, s*0.19,-0.28,0.09);
-    part(t, ball(0.075), mat(PAD), s*0.062,-0.34,-0.015, 1.1,0.8,0.55);
-  }
-  part(t, ball(0.075), mat(PAD), 0,-0.5,0.015, 1.2,1.3,0.45);
+function makeTorso(look){
+  const t = new THREE.Group(), hair = mat(furColor(look));
+  part(t, ball(0.19), hair, 0,-0.27,0.09, 1.2,0.95,0.85);
+  part(t, ball(0.13), hair, 0,-0.42,0.09, 1.05,1,0.85);
+  for (const s of [-1,1]) part(t, ball(0.085), hair, s*0.17,-0.22,0.07);
+  part(t, ball(0.13), mat(FACE), 0,-0.3,-0.04, 1.15,0.95,0.3);
   return bake(t);
 }
 function makeArm(look){
-  const limb = new THREE.Group(), hair = fur(FURS[look.fur][1]);
-  part(limb, tube(0.038,0.062,1,12), hair, 0,0,0);
-  return limb;
+  const hair = mat(furColor(look));
+  const upper = new THREE.Mesh(tube(0.052,0.066,1,10), hair), fore = new THREE.Mesh(tube(0.068,0.05,1,10), hair),
+        elbow = new THREE.Mesh(ball(0.056), hair);
+  return [upper, fore, elbow];
 }
-function placeArm(limb, head, yaw, side, hand){
-  const shoulder = V(head.x + Math.cos(yaw)*0.2*side, head.y - 0.29, head.z - Math.sin(yaw)*0.2*side);
-  const arm = hand.clone().sub(shoulder);
-  const length = arm.length();
-  if (length < 0.02) return;
-  limb.position.copy(shoulder).addScaledVector(arm, 0.5);
-  limb.scale.set(1, length, 1);
-  limb.quaternion.setFromUnitVectors(UP, arm.normalize());
+function stretch(mesh, from, to){
+  const d = to.clone().sub(from), length = d.length() || 0.001;
+  mesh.position.copy(from).addScaledVector(d, 0.5);
+  mesh.scale.set(1, length, 1);
+  mesh.quaternion.setFromUnitVectors(UP, d.normalize());
 }
-function makeBody(look){
-  return {head:makeApeHead(look), torso:makeTorso(look), arms:[makeArm(look), makeArm(look)],
-          hands:[makeApeHand(-1,look), makeApeHand(1,look)]};
+// Bends the arm at an elbow that points out and back
+function placeArm([upper, fore, elbow], head, yaw, side, hand){
+  const right = V(Math.cos(yaw), 0, -Math.sin(yaw)), back = V(Math.sin(yaw), 0, Math.cos(yaw));
+  const shoulder = head.clone().addScaledVector(right, 0.19*side).addScaledVector(back, 0.07);
+  shoulder.y -= 0.23;
+  const span = hand.clone().sub(shoulder), length = span.length();
+  const bend = Math.sqrt(Math.max(0, 0.27*0.27 - (length/2)*(length/2)));
+  const out = right.multiplyScalar(side).addScaledVector(back, 0.7); out.y -= 0.4;
+  const dir = span.clone().normalize();
+  out.addScaledVector(dir, -out.dot(dir)).normalize();
+  const mid = shoulder.clone().addScaledVector(span, 0.5).addScaledVector(out, bend);
+  stretch(upper, shoulder, mid); stretch(fore, mid, hand); elbow.position.copy(mid);
 }
-const bodyParts = b => [b.head, b.torso, ...b.arms, ...b.hands];
+function makeTag(name, dev){
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000';
+  const line = (text, y, size, color) => { g.font = `bold ${size}px sans-serif`; g.strokeText(text,128,y); g.fillStyle = color; g.fillText(text,128,y); };
+  if (dev) line('DEVELOPER', 50, 36, '#c060ff');
+  line(name, 104, 42, '#ffffff');
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthWrite:false, fog:false}));
+  s.scale.set(0.5,0.25,1); return s;
+}
+function makeBody(look, name, dev, jointed=false){
+  return {head: look.monster ? monsterFace() : makeApeHead(look), torso:makeTorso(look),
+          arms:[makeArm(look), makeArm(look)], hands:[makeApeHand(-1,look,jointed), makeApeHand(1,look,jointed)],
+          tag:makeTag(name, dev)};
+}
+function monsterFace(){                      // the monster head turned to face like an ape head
+  const g = new THREE.Group(), face = makeMonsterHead();
+  face.scale.set(0.62,0.62,0.62); face.rotation.y = Math.PI; g.add(face); return g;
+}
+const bodyParts = b => [b.head, b.torso, b.tag, ...b.arms.flat(), ...b.hands];
 
-let me = null;
-const myLook = () => ({fur:save.fur, hat:save.hat});
+let me = null, meMonster = false;
+const myLook = () => ({fur:save.fur, hat:save.hat, monster:meMonster});
 function dressUp(){
   if (me) scene.remove(...bodyParts(me));
-  me = makeBody(myLook());
+  me = makeBody(myLook(), save.name, save.dev, true);
   scene.add(...bodyParts(me));
-  me.head.visible = false;                     // only the mirror shows your own head
+  me.head.visible = me.tag.visible = false;    // only the mirror shows these to you
 }
-dressUp();
 const drawMirror = mirror.onBeforeRender;
 mirror.onBeforeRender = function(...args){
-  me.head.visible = true;
+  me.head.visible = me.tag.visible = true;
   drawMirror.apply(this, args);
-  me.head.visible = false;
+  me.head.visible = me.tag.visible = false;
 };
 
 // ---------- Hands ----------
@@ -714,7 +930,7 @@ let wasPlanted = false, falling = 0;
 const headWorld = () => camera.position.clone().add(rig.position);
 
 function closestHit(p, radius){
-  for (const box of solids){
+  for (const box of active){
     const c = box.clampPoint(p, V());
     const off = p.clone().sub(c);
     const d = off.length();
@@ -785,7 +1001,7 @@ function movePlayer(dt){
       if (avg.length() > 1){ velocity.copy(avg.multiplyScalar(JUMP_BOOST)).clampLength(0, 7); sfx.jump(); }
       history.length = 0;
     }
-    velocity.y = Math.max(-8, velocity.y - 9.8*dt);
+    velocity.y = Math.max(-8, velocity.y - (clock < lightUntil ? 3.5 : 9.8)*dt);
   }
   wasPlanted = count > 0;
 
@@ -797,6 +1013,10 @@ function movePlayer(dt){
     if (!hit) continue;
     rig.position.add(hit.point.addScaledVector(hit.normal, BODY_R).sub(body));
     const into = velocity.dot(hit.normal);
+    if (hit.kind === 'tramp' && hit.normal.y > 0.7){
+      if (velocity.y < 1){ velocity.y = Math.min(8, Math.max(5.5, -velocity.y*1.05)); sfx.boing(); }
+      continue;
+    }
     if (into < 0){
       if (into < -3) sfx.land();
       velocity.addScaledVector(hit.normal, -into);
@@ -868,7 +1088,7 @@ function makeMonster(){
     return bake(arm);
   });
   const shade = shadow(0.6);
-  arena.add(body);
+  scene.add(body);
   return {body, arms, shade, step:0, growl:0, last:V()};
 }
 const bots = [makeMonster(), makeMonster(), makeMonster()];
@@ -882,8 +1102,8 @@ function walk(bot, goal, speed, dt){           // moves along the ground, over c
   if (dist > 0.05) at.addScaledVector(to.normalize(), Math.min(speed*dt, dist));
   bot.body.rotation.y = Math.atan2(to.x, to.z);
   let floor = 0;
-  for (const box of solids){
-    if (!box.inArena || box.max.y < 0.1) continue;
+  for (const box of worlds[M.map].group.userData.solids){
+    if (box.max.y < 0.1) continue;
     const c = box.clampPoint(V(at.x, box.min.y, at.z), V());
     const off = at.clone().sub(c).setY(0);
     const d = off.length();
@@ -896,10 +1116,10 @@ function walk(bot, goal, speed, dt){           // moves along the ground, over c
   }
   at.y += (floor - at.y) * Math.min(1, 8*dt);
 }
-const activeBots = t => t > 60 ? 3 : 2;
+const botCount = t => t > 60 ? 3 : 2;
 function driveBots(t, dt, targets){             // only the room host runs this
   if (t < 5 || !targets.length) return;
-  bots.slice(0, activeBots(t)).forEach((bot, i) => {
+  bots.slice(0, botCount(t)).forEach((bot, i) => {
     const at = bot.body.position;
     let goal = targets[0];
     for (const p of targets) if (Math.hypot(p.x-at.x, p.z-at.z) < Math.hypot(goal.x-at.x, goal.z-at.z)) goal = p;
@@ -912,7 +1132,7 @@ function driveBots(t, dt, targets){             // only the room host runs this
 function animateBots(now){
   for (const bot of bots){
     const at = bot.body.position;
-    bot.shade.visible = bot.body.visible && arena.visible;
+    bot.shade.visible = bot.body.visible;
     bot.shade.position.set(at.x, at.y+0.012, at.z);
     const moved = at.distanceTo(bot.last);
     bot.last.copy(at);
@@ -924,143 +1144,164 @@ function animateBots(now){
   }
 }
 
-// little runaway apes to hunt when you are the monster and alone
+// little runaway apes for solo games
 const prey = [0,1,2,3].map(i => {
   const look = {fur:i+1, hat:0}, g = new THREE.Group();
-  const head = makeApeHead(look); head.position.y = 0.85; g.add(head);
-  const torso = makeTorso(look); torso.position.y = 0.85; g.add(torso);
+  const head = makeApeHead(look); head.position.y = 0.7; g.add(head);
+  const torso = makeTorso(look); torso.position.y = 0.7; g.add(torso);
   for (const s of [-1,1]){
-    const arm = part(g, tube(0.038,0.055,0.55,8), fur(FURS[look.fur][1]), s*0.25,0.34,-0.05);
-    arm.rotation.z = s*0.3;
-    part(g, ball(0.06), mat(SKIN), s*0.33,0.07,-0.05);
+    part(g, tube(0.05,0.065,0.45,8), mat(FURS[look.fur][1]), s*0.24,0.27,-0.04).rotation.z = s*0.28;
+    part(g, ball(0.07), mat(SKIN), s*0.31,0.07,-0.05);
   }
-  g.rotation.order = 'YXZ'; arena.add(g);
-  return {g, alive:false, turn:0};
+  const mark = piece(g, ball(0.07), 0xff2010, 0,1.15,0, true);
+  g.rotation.order = 'YXZ'; scene.add(g);
+  return {g, mark, alive:false, turned:false, turn:0, next:0, home:0, hop:0};
 });
-function drivePrey(now, dt, hunter){
+function setTurned(p, yes){ p.turned = yes; p.mark.visible = yes; }
+function drivePrey(now, dt, player){
+  const w = worlds[M.map];
   for (const p of prey){
     if (!p.alive) continue;
     const at = p.g.position;
-    const away = at.clone().sub(hunter).setY(0);
+    if (w.lava){                              // hop from platform to platform
+      const to = w.platforms[p.home];
+      if (now > p.next){ p.next = now + 2 + Math.random()*2; p.home = 1 + Math.floor(Math.random()*(w.platforms.length-1)); }
+      at.x += (to.x - at.x)*Math.min(1,2.5*dt); at.z += (to.g.position.z - at.z)*Math.min(1,2.5*dt);
+      at.y = to.top + to.drop + Math.min(0.8, Math.hypot(to.x-at.x, to.g.position.z-at.z)*0.4);
+      continue;
+    }
+    let from = player, chase = false;
+    if (p.turned){
+      chase = true;
+      const free = prey.filter(q => q.alive && !q.turned);
+      if (!free.length) continue;
+      const target = free.reduce((a,b) => at.distanceTo(a.g.position) < at.distanceTo(b.g.position) ? a : b);
+      from = target.g.position;
+      if (at.distanceTo(from) < 0.55){ if (M.type === 'infect') setTurned(target, true); else target.alive = false; }
+    }
+    const away = chase ? from.clone().sub(at).setY(0) : at.clone().sub(from).setY(0);
     const dist = away.length();
-    let angle = dist < 6 ? Math.atan2(away.x, away.z) : p.turn;
-    if (Math.abs(at.x) > 7.5 || Math.abs(at.z) > 7.5) angle = Math.atan2(-at.x, -at.z) + 0.9;
+    let angle = chase || dist < 6 ? Math.atan2(away.x, away.z) : p.turn;
+    if (!chase && (Math.abs(at.x) > 7.5 || Math.abs(at.z) > 7.5)) angle = Math.atan2(-at.x, -at.z) + 0.9;
     if (now > p.next){ p.turn = Math.random()*6.28; p.next = now + 1 + Math.random()*2; }
-    const speed = dist < 6 ? 2.1 : 0.8;
+    const speed = chase ? 1.6 : dist < 6 ? 2.0 : 0.8;
     at.x = THREE.MathUtils.clamp(at.x + Math.sin(angle)*speed*dt, -8.3, 8.3);
     at.z = THREE.MathUtils.clamp(at.z + Math.cos(angle)*speed*dt, -8.3, 8.3);
     let floor = 0;
-    for (const box of solids) if (box.inArena && box.max.y > 0.1 && box.max.y < 4
-      && at.x > box.min.x && at.x < box.max.x && at.z > box.min.z && at.z < box.max.z) floor = Math.max(floor, box.max.y);
+    for (const box of w.group.userData.solids){
+      if (box.max.y < 0.2) continue;
+      const c = box.clampPoint(V(at.x, Math.max(box.min.y, 0.3), at.z), V());
+      const off = V(at.x-c.x, 0, at.z-c.z), d = off.length();
+      if (box.max.y < 2){ if (d < 0.2) floor = Math.max(floor, box.max.y); }
+      else if (d < 0.3 && d > 0){ at.addScaledVector(off.normalize(), 0.3-d); at.addScaledVector(V(-off.z,0,off.x), speed*dt); }
+    }
     at.y += (floor - at.y) * Math.min(1, 8*dt);
     p.g.rotation.y = angle + Math.PI;
     p.g.rotation.x = -0.15 + Math.sin(now*11 + p.turn)*0.12;
   }
 }
 
-// ---------- Online rooms (peer to peer) ----------
-// The first player to use a code hosts it. Everyone else connects to them.
-const net = {peer:null, host:false, links:[], code:'', room:'', status:'TYPE A CODE, THEN JOIN', others:new Map(), turn:0};
-const PREFIX = 'monkii-v2-';
+// ---------- Online rooms (players connect directly to the room's host) ----------
+const MAX_PLAYERS = 15;
+const PREFIX = 'monkii-v6-';
+const net = {peer:null, host:false, links:[], room:'', code:'', isPublic:false, status:'PICK A GAME', others:new Map(), turn:0};
+const isHost = () => !net.room || net.host;
+const myId = () => net.peer?.id || 'me';
 
-function showScreen(){
-  screen.say('CODE: ' + (net.code || '____'), net.status, `PLAYERS: ${net.others.size + 1}`,
-             lastResult || 'PICK A GAME');
-}
 function setStatus(text){ net.status = text; showScreen(); }
+function send(msg, except){ for (const l of net.links) if (l !== except && l.open) l.send(msg); }
+function act(msg){ if (isHost()) handle(msg, myId()); else send(msg); }
 
-function addOther(id){
-  const o = {look:'', body:null, monsterHead:null, mode:'lobby', pos:V(), last:[V(),V()], state:null};
-  net.others.set(id, o);
-  sfx.join(); showScreen();
-  return o;
-}
+function dropBody(o){ if (o.body) scene.remove(...bodyParts(o.body)); o.body = null; o.look = ''; }
 function removeOther(id){
   const o = net.others.get(id);
   if (!o) return;
-  if (o.body) scene.remove(...bodyParts(o.body), o.monsterHead);
-  net.others.delete(id);
+  dropBody(o); net.others.delete(id);
   sfx.leave(); showScreen();
 }
 const num = a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
 function applyState(id, s){
   if (!s || !num(s.h) || !num(s.a) || !num(s.b) || !Number.isFinite(s.y)) return;
-  const o = net.others.get(id) || addOther(id);
-  o.state = s; o.mode = GAMES[s.m] ? s.m : 'lobby';
-  const look = {fur: FURS[s.f] ? s.f : 0, hat: HATS[s.t] ? s.t : 0};
-  if (o.look !== look.fur + ':' + look.hat){
-    if (o.body) scene.remove(...bodyParts(o.body), o.monsterHead);
-    o.look = look.fur + ':' + look.hat;
-    o.body = makeBody(look);
-    o.monsterHead = makeMonsterHead(); o.monsterHead.scale.set(0.7,0.7,0.7);
-    scene.add(...bodyParts(o.body), o.monsterHead);
+  let o = net.others.get(id);
+  if (!o){ net.others.set(id, o = {body:null, look:'', pos:V(), hands:[V(),V()], place:'lobby'}); sfx.join(); showScreen(); }
+  o.state = s; o.place = worlds[s.m] ? s.m : 'lobby';
+  o.pos.set(...s.h); o.hands[0].set(...s.a); o.hands[1].set(...s.b);
+  const look = {fur: FURS[s.f] ? s.f : 0, hat: HATS[s.t] ? s.t : 0, monster: M.phase === 'play' && M.mon.includes(id)};
+  const name = String(s.n || 'APE').replace(/[^A-Z0-9]/g,'').slice(0,8) || 'APE';
+  const key = [look.fur, look.hat, look.monster, name, !!s.d].join();
+  if (o.look !== key){
+    dropBody(o); o.look = key;
+    o.body = makeBody(look, name, !!s.d);
+    scene.add(...bodyParts(o.body));
   }
   const b = o.body;
-  o.pos.set(...s.h);
   b.head.position.copy(o.pos); b.head.rotation.y = s.y;
-  o.monsterHead.position.copy(o.pos); o.monsterHead.rotation.y = s.y + Math.PI;
   b.torso.position.copy(o.pos); b.torso.rotation.y = s.y;
-  [s.a, s.b].forEach((p, i) => {
-    b.hands[i].position.set(...p);
-    b.hands[i].rotation.y = s.y;
-    placeArm(b.arms[i], o.pos, s.y, i ? 1 : -1, b.hands[i].position);
-    if (p[1] < 0.15 && o.last[i].y >= 0.15) sfx.slap('stone', b.hands[i].position, 1);
-    o.last[i].set(...p);
+  b.tag.position.copy(o.pos); b.tag.position.y += look.monster ? 0.45 : 0.36;
+  o.hands.forEach((p,i) => {
+    b.hands[i].position.copy(p); b.hands[i].rotation.y = s.y;
+    placeArm(b.arms[i], o.pos, s.y, i ? 1 : -1, p);
   });
-  if (s.n) boost = 2;
 }
 function myState(){
   const h = headWorld(), pair = [...hands].sort((a,b) => a.side - b.side);
   return {h:[h.x,h.y,h.z], y:me.torso.rotation.y, a:[pair[0].pos.x,pair[0].pos.y,pair[0].pos.z],
-          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:mode, n:loud, f:save.fur, t:save.hat};
+          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:place, f:save.fur, t:save.hat, n:save.name, d:save.dev?1:0};
 }
-function send(msg, except){
-  for (const link of net.links) if (link !== except && link.open) link.send(msg);
+function worldMessage(){
+  const players = [[myId(), myState()]];
+  for (const [id,o] of net.others) if (o.state) players.push([id, o.state]);
+  return {t:'world', players, match:{...M, end:0, t0:0, left:M.end-clock, el:clock-M.t0},
+          bots:bots.map(b => ({p:[b.body.position.x,b.body.position.y,b.body.position.z], r:b.body.rotation.y}))};
 }
 
 function receive(link, msg){
   if (!msg || typeof msg !== 'object') return;
-  if (msg.t === 'p' && net.host) applyState(link.peer, msg.s);
-  if (msg.t === 'world' && !net.host){
-    const seen = new Set();
-    for (const [id, s] of msg.players || []){
-      if (id === net.peer.id) continue;
-      seen.add(id); applyState(id, s);
-    }
-    for (const id of [...net.others.keys()]) if (!seen.has(id)) removeOther(id);
-    (msg.bots || []).forEach((k, i) => {
-      if (bots[i] && num(k.p)){ bots[i].body.position.set(...k.p); bots[i].body.rotation.y = k.r || 0; }
-    });
-    if (GAMES[msg.g] && msg.g === round.game) round.monster = msg.mo;
-    if (Number.isFinite(msg.el) && Math.abs(clock - round.t0 - msg.el) > 0.4) round.t0 = clock - msg.el;
+  if (net.host){
+    if (msg.t === 'p') applyState(link.peer, msg.s);
+    else handle(msg, link.peer);
+    return;
   }
-  if (msg.t === 'start' && GAMES[msg.game]){ if (net.host) send(msg, link); beginRound(msg.game, msg.monster); }
+  if (msg.t === 'full' && net.isPublic) return findPublic(net.wanted, net.number+1);
+  if (msg.t !== 'world') return;
+  const m = msg.match;
+  if (m && ['idle','vote','play'].includes(m.phase)){
+    const {left, el, end, t0, ...rest} = m;
+    Object.assign(M, rest);
+    M.end = clock + (left || 0);
+    if (Math.abs(clock - M.t0 - el) > 0.4) M.t0 = clock - el;
+  }
+  const seen = new Set();
+  for (const [id,s] of msg.players || []){ if (id !== myId()){ seen.add(id); applyState(id,s); } }
+  for (const id of [...net.others.keys()]) if (!seen.has(id)) removeOther(id);
+  (msg.bots || []).forEach((k,i) => { if (bots[i] && num(k.p)){ bots[i].body.position.set(...k.p); bots[i].body.rotation.y = k.r || 0; } });
 }
 
 function leaveRoom(){
-  net.turn++;                                   // cancels anything still connecting
+  net.turn++;
   net.peer?.destroy();
-  net.peer = null; net.host = false; net.links = []; net.room = '';
+  Object.assign(net, {peer:null, host:false, links:[], room:'', isPublic:false});
   for (const id of [...net.others.keys()]) removeOther(id);
+  resetMatch();
 }
-
-function joinRoom(code){
+function joinRoom(code, ready, isPublic=false){
   leaveRoom();
   if (!window.Peer){ sfx.error(); return setStatus('ONLINE NOT LOADED, RELOAD PAGE'); }
   const turn = net.turn, live = () => turn === net.turn;
-  net.room = code;
+  net.room = code; net.isPublic = isPublic;
   setStatus('CONNECTING...');
-  const fail = () => { if (live()){ sfx.error(); setStatus('COULD NOT CONNECT, TRY AGAIN'); } };
+  const fail = () => { if (live()){ sfx.error(); leaveRoom(); setStatus('COULD NOT CONNECT, TRY AGAIN'); } };
+  const done = () => { sfx.join(); setStatus(isPublic ? 'IN A PUBLIC LOBBY' : 'PRIVATE ROOM ' + code); ready?.(); };
 
   const peer = net.peer = new window.Peer(PREFIX + code);
-  peer.on('open', () => { if (live()){ net.host = true; sfx.join(); setStatus('IN ROOM ' + code); } });
+  peer.on('open', () => { if (live()){ net.host = true; done(); } });
   peer.on('connection', link => {
     if (!live()) return;
     link.on('open', () => {
-      if (net.links.length >= 9) return link.close();
+      if (net.links.length >= MAX_PLAYERS-1){ link.send({t:'full'}); return void setTimeout(() => link.close(), 500); }
       net.links.push(link);
     });
-    link.on('data', msg => live() && receive(link, msg));
+    link.on('data', msg => live() && net.links.includes(link) && receive(link, msg));
     link.on('close', () => {
       if (!live()) return;
       net.links = net.links.filter(l => l !== link);
@@ -1070,28 +1311,71 @@ function joinRoom(code){
   peer.on('error', err => {
     if (!live()) return;
     if (err.type !== 'unavailable-id') return fail();
-    peer.destroy();                             // room exists: join as a guest
+    peer.destroy();
     const guest = net.peer = new window.Peer();
     guest.on('error', fail);
     guest.on('open', () => {
       if (!live()) return;
       const link = guest.connect(PREFIX + code);
-      link.on('open', () => { if (live()){ net.links = [link]; sfx.join(); setStatus('IN ROOM ' + code); } });
+      link.on('open', () => { if (live()){ net.links = [link]; done(); } });
       link.on('data', msg => live() && receive(link, msg));
-      link.on('close', () => {                  // host left: make or find the room again
-        if (live()) setTimeout(() => live() && joinRoom(code), 500 + Math.random()*2000);
+      link.on('close', () => {
+        if (live()) setTimeout(() => live() && joinRoom(code, ready, isPublic), 500 + Math.random()*2000);
       });
     });
   });
 }
+function findPublic(wanted, number=1){
+  if (number > 8){ sfx.error(); return setStatus('ALL LOBBIES ARE FULL'); }
+  joinRoom(`pub-${wanted.game}-${wanted.type}-${number}`, () => act({t:'queue', ...wanted}), true);
+  net.wanted = wanted; net.number = number;
+}
 
-function pressKey(name){
-  sfx.key();
-  if (name === 'DEL') net.code = net.code.slice(0,-1);
-  else if (name === 'JOIN'){ if (net.code) return joinRoom(net.code); sfx.error(); }
-  else if (name === 'LEAVE'){ leaveRoom(); sfx.leave(); net.code = ''; net.status = 'PLAYING ALONE'; }
-  else if (net.code.length < 6) net.code += name;
-  showScreen();
+// ---------- The match, decided by the host ----------
+const M = {phase:'idle', game:null, type:'', map:null, end:0, t0:0, n:0, roster:[], out:[], mon:[], it:null, votes:{}};
+let immuneUntil = 0;
+function resetMatch(){ Object.assign(M, {phase:'idle', game:null, map:null, roster:[], out:[], mon:[], it:null, votes:{}}); }
+
+function openVote(seconds){ M.phase = 'vote'; M.end = clock + seconds; M.votes = {}; }
+function handle(msg, from){
+  if (msg.t === 'queue' && M.phase === 'idle' && GAMES[msg.game]){
+    M.game = msg.game; M.type = String(msg.type); openVote(12);
+  }
+  if (msg.t === 'vote' && M.phase === 'vote') M.votes[from] = msg.v ? 1 : 0;
+  if (M.phase !== 'play') return;
+  if (msg.t === 'out' && !M.out.includes(from)) M.out.push(from);
+  if (msg.t === 'turned' && !M.mon.includes(from)) M.mon.push(from);
+  if (msg.t === 'tagged' && M.it === msg.by && clock > immuneUntil){ M.it = from; immuneUntil = clock + 3; }
+}
+function startRound(){
+  const roster = [myId(), ...net.others.keys()];
+  const votes = Object.values(M.votes), ones = votes.filter(v => v).length, zeros = votes.length - ones;
+  M.map = MAPS[M.game][ones > zeros ? 1 : zeros > ones ? 0 : Math.random() < 0.5 ? 0 : 1];
+  const shuffled = [...roster].sort(() => Math.random() - 0.5);
+  M.roster = roster; M.out = []; M.mon = []; M.it = null; M.n++;
+  M.solo = roster.length === 1;
+  if (M.game === 'hunt') M.mon = M.solo ? [...roster] : shuffled.slice(0, M.type === 'two' && roster.length > 2 ? 2 : 1);
+  if (M.game === 'lava' && M.type === 'tag') M.it = shuffled[0];
+  M.phase = 'play'; M.t0 = clock + 2; M.end = M.t0 + (M.game === 'hunt' || M.type === 'tag' ? 120 : 180);
+  immuneUntil = M.t0 + 4;
+  setUpRound();
+}
+function hostTick(){
+  if (M.phase === 'vote' && clock >= M.end) return startRound();
+  if (M.phase !== 'play') return;
+  const here = id => id === myId() || net.others.has(id);
+  const alive = M.roster.filter(id => here(id) && !M.out.includes(id));
+  const t = clock - M.t0;
+  let over = clock >= M.end || !alive.length;
+  if (t > 6 && M.game === 'hunt'){
+    const runners = M.solo ? prey.filter(p => p.alive && !p.turned).length : alive.filter(id => !M.mon.includes(id)).length;
+    over ||= !runners || (!M.solo && !M.mon.some(here));
+  }
+  if (t > 6 && M.type === 'tag'){
+    over ||= M.solo ? !prey.some(p => p.alive) : alive.length < 2;
+    if (!alive.includes(M.it) && alive.length) M.it = alive[Math.floor(Math.random()*alive.length)];
+  }
+  if (over) openVote(15);
 }
 
 // ---------- Jumpscare ----------
@@ -1126,98 +1410,136 @@ function endScare(){
 }
 
 // ---------- Game flow ----------
-let mode = 'lobby', clock = 0, leaveAt = 0, countdown = 0, counted = 0, loud = false;
+let place = 'lobby', clock = 0, leaveAt = 0, seen = 0, loud = false;
 let nextListen = 0, nextSend = 0, nextAmbient = 0, previous = 0, started = false;
-let pending = null;
-const round = {game:null, t0:0, monster:'me', solo:true};
-let lastResult = '';
-const elapsed = () => clock - round.t0;
-const myId = () => net.peer?.id || 'me';
-const amMonster = () => mode === 'hunt' && round.monster === myId();
-const sign = label(lavaMap, 5,1.25, LAVA_X,3.6,-11.55, 640,160);
+let lastResult = '', myStart = 0, wasIt = false, lightUntil = 0, lastCount = 0;
+let active = [];                               // solids of the place you are in
 
 function teleport(x, y, z){
   rig.position.set(x - camera.position.x, y + HEAD_HEIGHT - camera.position.y, z - camera.position.z);
   velocity.set(0,0,0); history.length = 0; wasPlanted = false;
   hands.forEach(h => { h.ready = false; h.planted = false; });
 }
+function setPlace(key){
+  place = key; active = worlds[key].group.userData.solids;
+  for (const [k,w] of Object.entries(worlds)) w.group.visible = k === key;
+  scene.fog.far = key === 'town' || key === 'tramp' ? 34 : 22;
+}
+function setMonster(yes){ if (meMonster !== yes){ meMonster = yes; dressUp(); } }
 function enterLobby(){
-  mode = 'lobby'; leaveAt = 0; countdown = 0; pending = null;
-  endScare();
-  teleport(LOBBY_X, 0, 0.5);
+  leaveAt = 0; lightUntil = 0;
+  endScare(); setPlace('lobby'); setMonster(false);
+  teleport(0, 0, 0.6);
   showScreen(); shopMessage();
 }
-function chooseGame(game){
-  if (countdown) return;
-  const running = [...net.others.values()].find(o => o.mode !== 'lobby');
-  if (running){                                      // friends are mid-round: join them
-    round.game = pending = running.mode; countdown = clock + 3; counted = 0;
-    return;
-  }
-  const players = [myId(), ...net.others.keys()];
-  const monster = players[Math.floor(Math.random()*players.length)];
-  send({t:'start', game, monster});
-  beginRound(game, monster);
-}
-function beginRound(game, monster){
-  round.game = game; round.monster = monster; round.t0 = clock + 3; round.solo = !net.others.size;
-  bots.forEach((b,i) => { b.body.position.set((i-1)*3, 0, -7.5); b.body.rotation.y = 0; });
-  platforms.forEach(p => movePlatforms(0, 10));
-  prey.forEach((p,i) => { p.alive = round.solo && game === 'hunt'; p.next = 0;
-                          p.g.position.set(-6 + i*4, 0, -5.5 + (i%2)*1.5); });
-  if (mode === 'lobby' && !scare){ pending = game; countdown = clock + 3; counted = 0; }
-}
 function enterGame(){
-  mode = pending; countdown = 0; pending = null;
-  if (mode === 'lava') teleport(LAVA_X + Math.random()-0.5, 1.0, Math.random()-0.5);
-  else if (amMonster()) teleport(0, 0, -7);
-  else teleport((Math.random()-0.5)*3, 0, 6);
+  seen = M.n; lastCount = 0; myStart = Math.max(clock, M.t0); wasIt = false;
+  setPlace(M.map); setMonster(M.mon.includes(myId()));
+  const i = Math.max(0, M.roster.indexOf(myId()));
+  const a = i/Math.max(1, M.roster.length)*6.283;
+  if (worlds[M.map].lava) teleport(Math.cos(a)*0.6, 1.0, Math.sin(a)*0.6);
+  else if (meMonster) teleport((i%3)-1, 0, -7.4);
+  else teleport(Math.cos(a)*2, 0, 6 + Math.sin(a));
   sfx.go();
 }
-function finish(message, face){
-  if (mode === 'survive') earn(elapsed()/3);
-  if (mode === 'lava') earn(elapsed()/2);
-  leaveAt = clock + 2.8;
-  startScare(face);
-  lastResult = message;
+function setUpRound(){                         // host side: monsters and runaway apes
+  bots.forEach((b,i) => { b.body.position.set((i-1)*3, 0, -7.5); b.body.rotation.y = 0; });
 }
-function won(coins){
-  earn(coins); sfx.win(); leaveAt = clock + 5;
-  lastResult = 'ROUND WON! +' + Math.floor(coins) + ' COINS';
+function setUpLocal(){
+  for (const w of Object.values(worlds)) movePlatforms(w, 0, 10);
+  const solo = M.solo && (M.game === 'hunt' || M.type === 'tag');
+  prey.forEach((p,i) => {
+    p.alive = solo; p.next = 0; setTurned(p, solo && M.game === 'hunt' && M.type === 'two' && i === 0);
+    const lava = M.map && worlds[M.map].lava;
+    const spot = lava ? worlds[M.map].platforms[2+i*3] : null;
+    p.g.position.set(spot ? spot.x : -6+i*4, spot ? spot.top : 0, spot ? spot.g.position.z : -5 + (i%2)*2);
+    p.home = 2+i*3; p.hop = 0;
+  });
+  const lava = M.map && worlds[M.map].lava;
+  banana.userData.taken = !lava;
+  if (lava){ const p = worlds[M.map].platforms[5 + M.n%6]; banana.position.set(p.x, p.top+0.3, p.g.position.z); }
+}
+function followMatch(){
+  if (M.phase === 'play' && seen !== M.n && M.roster.includes(myId()) && !M.out.includes(myId()) && !scare){
+    setUpLocal(); enterGame();
+  }
+  if (place !== 'lobby' && !scare && (M.phase !== 'play' || M.n !== seen)){
+    reward(true); enterLobby(); sfx.win();
+  }
+  if (place !== 'lobby' && !scare) setMonster(M.mon.includes(myId()));
+}
+function reward(survived){
+  const t = Math.max(0, clock - myStart);
+  const coins = Math.floor(t/3 + (survived && t > 30 ? 30 : 0));
+  earn(coins);
+  lastResult = (survived ? 'ROUND OVER' : 'YOU ARE OUT') + (save.dev ? '' : ` +${coins} COINS`);
+  seen = M.n;
+}
+function die(face){
+  if (leaveAt) return;
+  act({t:'out'}); reward(false);
+  leaveAt = clock + 2.2; startScare(face);
 }
 
 function play(){
-  const t = elapsed(), head = headWorld(), left = Math.max(0, Math.ceil(120 - t));
-  const touching = p => Math.hypot(head.x-p.x, head.z-p.z) < 0.85 && head.y - p.y < 2.6 && head.y > p.y;
-  if (mode === 'survive'){
-    arenaSign.say(t < 5 ? 'RUN! THEY ARE COMING' : `SURVIVED ${Math.floor(t)}s`);
-    if (t > 5 && bots.slice(0, activeBots(t)).some(b => touching(b.body.position)))
-      return finish(`CAUGHT AFTER ${Math.floor(t)}s`, true);
+  const head = headWorld(), t = clock - M.t0, left = Math.max(0, Math.ceil(M.end - clock)), id = myId();
+  const reachable = p => [...hands.map(h => h.pos), head].some(q => q.distanceTo(p) < 0.6);
+  let text = `${left}s`;
+  if (worlds[place].lava){
+    if (head.y < 0.5) return die(false);
+    if (!banana.userData.taken && reachable(banana.position)){
+      banana.userData.taken = true; lightUntil = clock + 8; sfx.bank();
+    }
+    if (clock < lightUntil) text = 'MOON BANANA! ' + text;
   }
-  if (mode === 'lava'){
-    sign.say(t < 6 ? 'DO NOT TOUCH THE LAVA' : `SURVIVED ${Math.floor(t)}s`);
-    if (head.y < 0.75) return finish('YOU FELL IN THE LAVA', false);
+  if (M.game === 'survive'){
+    text = t < 5 ? 'RUN! THEY ARE COMING' : `SURVIVE  ${left}s`;
+    if (t > 5 && bots.slice(0, botCount(t)).some(b => {
+      const p = b.body.position;
+      return Math.hypot(head.x-p.x, head.z-p.z) < 0.85 && head.y - p.y < 2.6;
+    })) return die(true);
   }
-  if (mode === 'hunt'){
-    if (amMonster()){
-      for (const p of prey) if (p.alive && t > 3){
-        const chest = p.g.position.clone(); chest.y += 0.5;
-        if ([...hands.map(h => h.pos), head].some(q => q.distanceTo(chest) < 0.65)){
-          p.alive = false; earn(15); sfx.scream(); hands.forEach(h => buzz(h,1,200));
+  if (M.game === 'hunt'){
+    if (meMonster){
+      text = `YOU ARE THE MONSTER  ${left}s`;
+      for (const p of prey) if (p.alive && !p.turned && t > 3){
+        const chest = p.g.position.clone(); chest.y += 0.45;
+        if (reachable(chest)){
+          if (M.type === 'infect') setTurned(p, true); else p.alive = false;
+          earn(10); sfx.caught(); hands.forEach(h => buzz(h,1,200));
         }
       }
-      const runners = !round.solo ? [...net.others.values()].filter(o => o.mode === 'hunt').length
-                               : prey.filter(p => p.alive).length;
-      arenaSign.say(`YOU ARE THE MONSTER  ${left}s  LEFT: ${runners}`);
-      if (!leaveAt && (left === 0 || (t > 6 && !runners))) won(round.solo ? 0 : (runners ? 20 : 60));
     } else {
-      arenaSign.say(`HIDE FROM THE MONSTER  ${left}s`);
-      const hunter = net.others.get(round.monster);
-      if (t > 5 && hunter?.mode === 'hunt' && head.distanceTo(hunter.pos) < 0.95) return finish('THE MONSTER GOT YOU', true);
-      if (!leaveAt && (left === 0 || (t > 8 && hunter?.mode !== 'hunt'))) won(left ? t/3 : 60);
+      text = `HIDE!  ${left}s`;
+      for (const [other,o] of net.others)
+        if (t > 5 && M.mon.includes(other) && o.place === place && head.distanceTo(o.pos) < 0.95){
+          if (M.type !== 'infect') return die(true);
+          act({t:'turned'}); sfx.caught(); M.mon = [...M.mon, id]; break;
+        }
     }
   }
-  if (leaveAt && clock > leaveAt) enterLobby();
+  if (M.type === 'tag'){
+    if (M.solo){
+      text = `TAG THEM ALL  ${left}s`;
+      for (const p of prey) if (p.alive && t > 3){
+        const chest = p.g.position.clone(); chest.y += 0.45;
+        if (reachable(chest)){ p.alive = false; earn(10); sfx.caught(); }
+      }
+    } else if (M.it === id){
+      text = `YOU ARE IT!  ${left}s`;
+      if (!wasIt){ sfx.caught(); hands.forEach(h => buzz(h,1,300)); }
+    } else {
+      text = `DON'T GET TAGGED  ${left}s`;
+      const o = net.others.get(M.it);
+      if (t > 4 && o && o.place === place && [o.pos, ...o.hands].some(q => head.distanceTo(q) < 0.55)) act({t:'tagged', by:M.it});
+    }
+    wasIt = M.it === id;
+  }
+  hud(text);
+}
+
+function hud(text){
+  if (text !== banner.userData.text){ banner.userData.text = text; banner.say(text); }
 }
 
 function updateButtons(){
@@ -1225,48 +1547,39 @@ function updateButtons(){
     if (!h.live) continue;
     let best = null, bestDistance = Infinity;
     for (const b of buttons){
+      if (!b.mesh.visible) continue;
       const dx = h.pos.x-b.x, dz = h.pos.z-b.z;
       if (Math.abs(dx) > b.hx || Math.abs(dz) > b.hz || Math.abs(h.pos.y-b.y-0.07) > 0.09) continue;
       const d = Math.hypot(dx,dz);
       if (d < bestDistance){ best = b; bestDistance = d; }
     }
-    if (best && h.over !== best){ sfx.key(); buzz(h, 0.6, 40); best.action(); }
+    if (best && h.over !== best && clock > (h.wait || 0)){ sfx.key(); buzz(h, 0.6, 40); h.wait = clock + 0.3; best.action(); }
     h.over = best;
   }
 }
 
 function ambience(now){
-  if (mode === 'lobby'){
-    if (Math.random() < 0.06) rustle(2500 + Math.random()*3000, 0.03, 0.04*near(V(L+4,0.4,-1.5)));
-    if (now > nextAmbient){
-      tone([784,880,1047,1175,1319][Math.floor(Math.random()*5)], 1.2, 0.04);
-      nextAmbient = now + 0.4 + Math.random()*1.4;
-    }
-  } else if (mode === 'lava'){
-    if (Math.random() < 0.04) tone(60 + Math.random()*80, 0.25, 0.06, 'sine', 200);   // bubbles
-    if (now > nextAmbient){ rustle(120, 3, 0.09); nextAmbient = now + 2.6; }
+  if (place === 'lobby' || place === 'town'){
+    if (now > nextAmbient){ tone([784,880,1047,1175,1319][Math.floor(Math.random()*5)], 1.2, 0.03); nextAmbient = now + 0.5 + Math.random()*1.6; }
+  } else if (worlds[place].lava){
+    if (Math.random() < 0.04) tone(60 + Math.random()*80, 0.25, 0.05, 'sine', 200);
   } else if (now > nextAmbient){
-    rustle(250 + Math.random()*200, 3, 0.07);
-    nextAmbient = now + 2.6;
+    if (place === 'backrooms') tone(120, 2.6, 0.025, 'sawtooth'); else rustle(300, 3, 0.05);
+    nextAmbient = now + 2.5;
   }
 }
-
-function decorate(now, dt){
+function decorate(now){
   lightSets.forEach((set,i) => set.visible = Math.sin(now*2.5 + i*Math.PI) > -0.55);
   flames.forEach(f => f.scale.set(1, 0.8 + Math.random()*0.4, 1));
-  snow.position.y = -((now*0.3) % 3.5);
+  snow.position.y = townSnow.position.y = -((now*0.3) % 3.5);
 }
-
 function listen(){
-  loud = false;
   if (!analyser || audio.currentTime < deafUntil) return;
   analyser.getFloatTimeDomainData(micData);
   let sum = 0;
   for (const s of micData) sum += s*s;
-  loud = 10*Math.log10(sum/micData.length + 1e-10) > -28;
-  if (loud) boost = 2;
+  if (10*Math.log10(sum/micData.length + 1e-10) > -28) boost = 2;
 }
-
 function updateBody(){
   const head = headWorld();
   const look = camera.getWorldDirection(V()).setY(0);
@@ -1274,31 +1587,31 @@ function updateBody(){
   const yaw = me.torso.rotation.y;
   me.torso.position.copy(head);
   me.head.position.copy(head); me.head.rotation.y = yaw;
+  me.head.visible = me.tag.visible = false;
+  me.tag.position.copy(head); me.tag.position.y += 0.36;
   hands.forEach((h,i) => {
-    const slot = h.side < 0 ? 0 : 1, model = me.hands[slot], arm = me.arms[slot];
-    model.visible = arm.visible = !!h.live && !scare;
+    const slot = h.side < 0 ? 0 : 1, model = me.hands[slot], shown = !!h.live && !scare;
+    model.visible = shown; me.arms[slot].forEach(m => m.visible = shown);
     model.position.copy(h.pos);
     model.quaternion.copy(h.grip.quaternion);
     model.userData.curl(h.gamepad?.buttons?.[0]?.value || 0, h.gamepad?.buttons?.[1]?.value || 0);
-    const size = amMonster() ? 1.8 : 1;                  // monster-sized hands
-    model.scale.set(size,size,size);
-    placeArm(arm, head, yaw, h.side, h.pos);
+    placeArm(me.arms[slot], head, yaw, h.side, h.pos);
   });
 }
 
-showScreen();
+dressUp(); setPlace('lobby'); showScreen();
 
 renderer.setAnimationLoop(ms => {
   const now = clock = ms/1000;
   const dt = Math.min(0.03, Math.max(0.001, now - previous));
   previous = now;
+  if (renderer.xr.isPresenting) renderer.xr.updateCamera(camera);
 
-  if (renderer.xr.isPresenting){
-    renderer.xr.updateCamera(camera);          // read this frame's head pose before moving
-  }
   if (renderer.xr.isPresenting && camera.position.lengthSq() > 0){
     if (!started){ started = true; enterLobby(); }
     boost = Math.max(0, boost - dt);
+    if (isHost()) hostTick();
+    followMatch();
 
     if (scare){
       updateScare(dt);
@@ -1308,57 +1621,42 @@ renderer.setAnimationLoop(ms => {
       updateBody();
       ambience(now);
       if (now > nextListen){ listen(); nextListen = now + 0.2; }
-      if (mode === 'lobby'){
-        updateButtons();
-        if (countdown){
-          const passed = Math.floor(now - (countdown-3)) + 1;
-          if (passed > counted && now < countdown){ counted = passed; sfx.count(); screen.say(GAMES[pending], 'STARTING IN ' + (4-passed)); }
-          if (now >= countdown) enterGame();
-        }
+      if (place === 'lobby'){
+        updateButtons(); updateLobby();
       } else play();
     }
 
-    // the host (or a solo player) moves the bots
-    if (round.game === 'survive' && (!net.room || net.host)){
-      const targets = [...net.others.values()].filter(o => o.mode === 'survive').map(o => o.pos);
-      if (mode === 'survive' && !scare) targets.push(headWorld());
-      driveBots(elapsed(), dt, targets);
-    }
-    if (mode === 'hunt' && amMonster()) drivePrey(now, dt, headWorld());
-    if (round.game === 'lava') movePlatforms(Math.max(0, elapsed()), dt);
-
-    if (!scare){
-      lobby.visible = mode === 'lobby';
-      arena.visible = mode === 'survive' || mode === 'hunt';
-      lavaMap.visible = mode === 'lava';
-      bots.forEach((b,i) => b.body.visible = mode === 'survive' && i < activeBots(elapsed()));
-      prey.forEach(p => p.g.visible = mode === 'hunt' && p.alive);
-      if (mode === 'lobby') decorate(now, dt);
-      lavaTexture.offset.set(now*0.015, Math.sin(now*0.3)*0.05);
-      for (const [id, o] of net.others){
-        if (!o.body) continue;
-        const here = o.mode === mode, hunter = mode === 'hunt' && id === round.monster;
-        bodyParts(o.body).forEach(part => part.visible = here);
-        o.body.head.visible = here && !hunter;
-        o.monsterHead.visible = here && hunter;
+    const running = M.phase === 'play';
+    if (running){
+      const t = now - M.t0;
+      movePlatforms(worlds[M.map], Math.max(0,t), dt);
+      if (M.game === 'survive' && isHost()){
+        const targets = [...net.others].filter(([id,o]) => o.place === M.map && !M.out.includes(id)).map(([,o]) => o.pos);
+        if (place === M.map && !scare) targets.push(headWorld());
+        driveBots(t, dt, targets);
       }
+      if (M.solo && place === M.map && !scare) drivePrey(now, dt, headWorld());
+    }
+    if (!scare){
+      bots.forEach((b,i) => b.body.visible = running && M.game === 'survive' && place === M.map && i < botCount(now - M.t0));
+      prey.forEach(p => p.g.visible = p.alive && place === M.map);
+      banana.visible = place !== 'lobby' && !banana.userData.taken && !!worlds[place].lava;
+      banana.rotation.y = now*2;
+      banner.visible = place !== 'lobby';
+      for (const o of net.others.values()) if (o.body) bodyParts(o.body).forEach(part => part.visible = o.place === place);
+      decorate(now);
     }
     animateBots(now);
-
     if (net.room && now > nextSend){
-      nextSend = now + 1/20;
-      if (net.host){
-        const players = [[net.peer.id, myState()]];
-        for (const [id, o] of net.others) if (o.state) players.push([id, o.state]);
-        send({t:'world', players, el:elapsed(), g:round.game, mo:round.monster,
-              bots: bots.map(b => ({p:[b.body.position.x,b.body.position.y,b.body.position.z], r:b.body.rotation.y}))});
-      } else send({t:'p', s:myState()});
+      nextSend = now + 1/15;
+      if (net.host) send(worldMessage()); else send({t:'p', s:myState()});
     }
   }
   const under = headWorld();
-  myShadow.visible = !scare && mode !== 'lava' && under.y < 1.6;
+  myShadow.visible = !scare && !worlds[place].lava && under.y < 1.4;
   myShadow.position.set(under.x, 0.02, under.z);
-  sky.position.set(under.x, 0, under.z);
+  lavaTexture.offset.set(now*0.015, Math.sin(now*0.3)*0.05);
+  sky.visible = !scare && worlds[place].sky;
   renderer.render(scene, camera);
 });
 
