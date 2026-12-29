@@ -59,17 +59,49 @@ try {
   if (d && Array.isArray(d.furs) && Array.isArray(d.hats)) save = {...save, ...d};
 } catch (e) {}
 save.name ||= 'APE' + Math.floor(100 + Math.random()*900);
-// The developer link unlocks everything on the headset that opens it
-const devKey = new URLSearchParams(globalThis.location?.search || '').get('dev');
-if (devKey && globalThis.crypto?.subtle){
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(devKey));
-  if ([...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2,'0')).join('') === '79a4827b2a6411b5afe715f34e6de7c378572cfdfff6543a7e0d60a160f3baf0'){
-    save.dev = true;
+// OWNER is proven with a private key that only the owner's link contains.
+// The page holds just the public half, so nobody else can sign as the owner.
+const OWNER_PUBLIC = {"kty":"EC","crv":"P-256","x":"HyrTjcY9HjiWwwwYhTh9pY-ZJ21vF2cm44-xqpMV_NE","y":"_uC3208G6bPbzcmFo5rcJGcPEBwjzAsXOhOXM-W-eHg"};
+const ECDSA = {name:'ECDSA', namedCurve:'P-256'}, SIGN = {name:'ECDSA', hash:'SHA-256'};
+let ownerKey = null;
+async function loadOwner(){
+  try {
+    const link = new URLSearchParams(globalThis.location?.search || '').get('owner');
+    const phrase = link || localStorage.getItem('monkii-owner');
+    if (!phrase) return;
+    // stretch the short phrase into the private key, slowly on purpose
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(phrase), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', iterations:200000,
+      salt:new TextEncoder().encode('monkii-owner')}, base, 256);
+    const d = btoa(String.fromCharCode(...new Uint8Array(bits))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    const key = await crypto.subtle.importKey('jwk', {...OWNER_PUBLIC, d}, ECDSA, false, ['sign']);
+    const test = new TextEncoder().encode('test');
+    const pub = await crypto.subtle.importKey('jwk', OWNER_PUBLIC, ECDSA, false, ['verify']);
+    if (!await crypto.subtle.verify(SIGN, pub, await crypto.subtle.sign(SIGN, key, test), test)) return;
+    ownerKey = key; save.dev = true;
+    localStorage.setItem('monkii-owner', phrase);
     if (save.name.startsWith('APE')) save.name = 'MARKIIVR';
-    try { localStorage.setItem('monkii-save', JSON.stringify(save)); } catch (e) {}
-    window.history.replaceState(null, '', location.pathname);
-  }
+    if (link) window.history.replaceState(null, '', location.pathname);
+  } catch (e) {}
 }
+save.dev = false;                       // never trusted from storage
+await loadOwner();
+const signOwner = async id => ownerKey ?
+  Array.from(new Uint8Array(await crypto.subtle.sign(SIGN, ownerKey, new TextEncoder().encode('monkii:'+id)))) : null;
+async function checkOwner(id, signature){
+  if (!Array.isArray(signature) || signature.length !== 64) return false;
+  try {
+    const pub = await crypto.subtle.importKey('jwk', OWNER_PUBLIC, ECDSA, false, ['verify']);
+    return await crypto.subtle.verify(SIGN, pub, new Uint8Array(signature), new TextEncoder().encode('monkii:'+id));
+  } catch (e) { return false; }
+}
+save.rgb = Array.isArray(save.rgb) && save.rgb.length === 3 ? save.rgb : [5,3,1];
+save.sfx ??= 5; save.amb ??= 4;
+const rgbColor = c => c.reduce((n,v) => n*256 + Math.round(18 + Math.max(0,Math.min(9,v|0))/9*232), 0);
+const BAD_WORDS = ['FUCK','SHIT','BITCH','CUNT','NIGG','FAG','RAPE','NAZI','HITLER','DICK','COCK','PUSSY','PORN','SEX','KKK','RETARD','HORA','FITTA','KUK','BOG'];
+const cleanName = n => { const t = String(n||'').replace(/[^A-Z0-9]/g,'').slice(0,8);
+  const plain = t.replace(/0/g,'O').replace(/1/g,'I').replace(/3/g,'E').replace(/4/g,'A').replace(/5/g,'S');
+  return BAD_WORDS.some(w => plain.includes(w)) ? '' : t; };
 const persist = () => { try { localStorage.setItem('monkii-save', JSON.stringify(save)); } catch (e) {} };
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
 const UP = V(0,1,0);
@@ -198,18 +230,29 @@ function shadow(radius){
 }
 
 // ---------- Sound (all made in code) ----------
-let audio, analyser, micData, deafUntil = 0, hiss;
+let audio, analyser, micData, deafUntil = 0, hiss, buses, ambient = false;
+function mixer(){
+  if (!buses){
+    const limit = audio.createDynamicsCompressor();
+    limit.threshold.value = -20; limit.ratio.value = 12; limit.connect(audio.destination);
+    buses = [audio.createGain(), audio.createGain()];
+    buses.forEach(b => b.connect(limit));
+    setVolumes();
+  }
+  return buses[ambient ? 1 : 0];
+}
+function setVolumes(){ if (buses){ buses[0].gain.value = save.sfx/9*0.8; buses[1].gain.value = save.amb/9*0.7; } }
 function envelope(volume, length){
   const g = audio.createGain(), t = audio.currentTime;
   g.gain.setValueAtTime(volume, t);
   g.gain.exponentialRampToValueAtTime(0.001, t+length);
-  g.connect(audio.destination);
+  g.connect(mixer());
   if (volume > 0.1) deafUntil = Math.max(deafUntil, t + length + 0.1);
   return g;
 }
 function tone(freq, length, volume, type='sine', slideTo, delay=0){
   if (!audio || volume < 0.005) return;
-  if (delay) return void setTimeout(() => tone(freq,length,volume,type,slideTo), delay*1000);
+  if (delay){ const amb = ambient; return void setTimeout(() => { const was = ambient; ambient = amb; tone(freq,length,volume,type,slideTo); ambient = was; }, delay*1000); }
   const o = audio.createOscillator(), t = audio.currentTime;
   o.type = type;
   o.frequency.setValueAtTime(freq, t);
@@ -232,14 +275,14 @@ function rustle(freq, length, volume){          // filtered noise: slaps, wind, 
 const near = p => 1/(1 + p.distanceTo(headWorld())*0.5);
 const sfx = {
   slap:(kind, p, force) => {
-    const v = Math.min(0.5, 0.1 + force*0.12) * near(p);
+    const v = Math.min(0.14, 0.03 + force*0.035) * near(p);
     if (kind === 'wood'){ tone(190, 0.09, v, 'triangle', 90); rustle(900, 0.05, v); }
     else if (kind === 'snow') rustle(2500, 0.14, v);
     else { tone(110, 0.08, v, 'triangle', 60); rustle(400, 0.06, v); }
   },
   jump:() => rustle(700, 0.25, 0.15),
   land:() => tone(80, 0.15, 0.25, 'sine', 40),
-  key:() => tone(880, 0.06, 0.15, 'square'),
+  key:() => tone(620, 0.05, 0.05, 'triangle'),
   grab:() => { tone(700, 0.12, 0.2); tone(1050, 0.15, 0.2, 'sine', null, 0.08); },
   bank:() => [523,659,784].forEach((f,i) => tone(f, 0.25, 0.2, 'sine', null, i*0.09)),
   win:() => [523,659,784,1047,784,1047].forEach((f,i) => tone(f, 0.25, 0.08, 'triangle', null, i*0.15)),
@@ -248,7 +291,7 @@ const sfx = {
   error:() => tone(150, 0.35, 0.25, 'sawtooth'),
   count:() => tone(600, 0.15, 0.25, 'square'),
   go:() => tone(900, 0.5, 0.3, 'square'),
-  coin:() => { tone(990, 0.1, 0.2, 'square'); tone(1320, 0.25, 0.2, 'square', null, 0.08); },
+  coin:() => { tone(990, 0.1, 0.07, 'triangle'); tone(1320, 0.22, 0.07, 'triangle', null, 0.08); },
   burn:() => { rustle(3000, 0.8, 0.1); tone(220, 0.6, 0.08, 'sawtooth', 60); },
   scream:() => { tone(900,0.9,0.11,'sawtooth',120); tone(95,1.1,0.16,'sawtooth',35); rustle(1500,0.8,0.09); },
   caught:() => tone(300,0.3,0.09,'triangle',120),
@@ -344,6 +387,7 @@ function label(group, w,h,x,y,z, px=512, py=128){
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({map:texture, fog:false}));
   m.position.set(x,y,z); group.add(m);
   m.userData.moves = true;
+  m.canvas = c; m.refresh = () => { texture.needsUpdate = true; };
   m.say = (...lines) => {
     const g = c.getContext('2d');
     g.fillStyle = '#14100e'; g.fillRect(0,0,px,py);
@@ -363,35 +407,50 @@ function button(x,y,z,w,d,turn,lines,action){
   m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI/2, turn, 0);
   m.say(...lines);
   const sideways = Math.abs(Math.sin(turn)) > 0.5;
-  const b = {mesh:m, x, y, z, hx:(sideways?d:w)/2 + 0.012, hz:(sideways?w:d)/2 + 0.012, action};
+  part(m, cube(w*0.98,d*0.98,0.028), mat(0x3b3f52), 0,0,-0.016);
+  const b = {name:lines.join(' '), mesh:m, x, y, z, hx:(sideways?d:w)/2 + 0.012, hz:(sideways?w:d)/2 + 0.012, action};
   buttons.push(b);
   return b;
 }
 
-// keyboard, behind the spawn point
-const KZ = 1.9;
-solid(lobby, 0,0.17,KZ, 0.96,0.34,0.56, 0x2b211b, 'wood');
+// computer desk behind the spawn point
+const KZ = 1.8;
+solid(lobby, 0,0.17,KZ+0.06, 1.3,0.34,0.8, 0x3a2416, 'wood');
+piece(lobby, cube(1.0,0.012,0.52), 0x1b1c22, 0,0.345,KZ-0.02);                 // keyboard body
+piece(lobby, cube(0.14,0.2,0.05), 0x2a2c33, 0,0.44,KZ+0.42);                   // monitor stand
+piece(lobby, cube(1.16,0.72,0.07), 0x16171c, 0,0.9,KZ+0.42);                   // monitor shell
+piece(lobby, ball(0.012), 0x40ff80, 0.52,0.565,KZ+0.38, true);
+const screen = label(lobby, 1.08,0.64, 0,0.9,KZ+0.38, 768,456);
+screen.rotation.y = Math.PI;
+let tab = 'ROOM';
+const onTab = (b, name) => { b.tab = name; return b; };
 [['1','2','3','4','5','6','7','8','9','0'], ['Q','W','E','R','T','Y','U','I','O','P'],
- ['A','S','D','F','G','H','J','K','L'], ['Z','X','C','V','B','N','M','DEL'], ['JOIN','LEAVE','NAME']]
-.forEach((row, r) => row.forEach((name, i) => {
-  const wide = r === 4, gap = wide ? 0.25 : 0.088;
-  button(-(i - (row.length-1)/2)*gap, 0.345, KZ - 0.19 + (4-r)*0.095,
-         wide ? 0.21 : 0.078, 0.082, Math.PI, [name], () => pressKey(name));
-}));
+ ['A','S','D','F','G','H','J','K','L'], ['Z','X','C','V','B','N','M','DEL']]
+.forEach((row, r) => row.forEach((name, i) =>
+  button(-(i - (row.length-1)/2)*0.092, 0.385, KZ - 0.07 + (3-r)*0.092, 0.08, 0.08, Math.PI, [name], () => pressKey(name))));
+['ROOM','NAME','COLOR','SOUND'].forEach((name,i) =>
+  button((1.5-i)*0.23, 0.385, KZ-0.17, 0.2, 0.08, Math.PI, [name], () => { tab = name; net.code = ''; showScreen(); }));
+const actionKey = (i,n,name,action) => button(((n-1)/2-i)*(0.96/n), 0.385, KZ-0.265, 0.9/n, 0.08, Math.PI, [name], action);
+[['JOIN', () => net.code ? joinRoom(net.code) : sfx.error()],
+ ['CREATE', () => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+                    net.code = Array.from({length:5}, () => c[Math.floor(Math.random()*c.length)]).join(''); joinRoom(net.code); }],
+ ['LEAVE', () => { leaveRoom(); sfx.leave(); net.code = ''; net.status = 'LEFT THE ROOM'; showScreen(); }]]
+ .forEach(([n,f],i) => onTab(actionKey(i,3,n,f), 'ROOM'));
+onTab(actionKey(0,1,'SAVE NAME', () => {
+  const name = cleanName(net.code);
+  if (!name){ sfx.error(); net.status = 'THAT NAME IS NOT ALLOWED'; }
+  else { save.name = name; net.code = ''; persist(); dressUp(); net.status = 'NAME SAVED'; }
+  showScreen();
+}), 'NAME');
+['RED','GRN','BLUE'].forEach((n,c) => [-1,1].forEach((d,j) =>
+  onTab(actionKey(c*2+j,6, n+(d<0?' -':' +'), () => { save.rgb[c] = (save.rgb[c]+d+10)%10; persist(); dressUp(); showScreen(); }), 'COLOR')));
+[['sfx','FX'],['amb','AMB']].forEach(([key,n],c) => [-1,1].forEach((d,j) =>
+  onTab(actionKey(c*2+j,4, n+(d<0?' -':' +'), () => { save[key] = Math.max(0,Math.min(9,save[key]+d)); persist(); setVolumes(); showScreen(); }), 'SOUND')));
 function pressKey(name){
   if (name === 'DEL') net.code = net.code.slice(0,-1);
-  else if (name === 'JOIN'){ if (net.code) return joinRoom(net.code); sfx.error(); }
-  else if (name === 'LEAVE'){ leaveRoom(); sfx.leave(); net.code = ''; net.status = 'LEFT THE ROOM'; }
-  else if (name === 'NAME'){
-    if (!net.code) return setStatus('TYPE YOUR NAME, THEN TAP NAME');
-    save.name = net.code; net.code = ''; persist(); dressUp(); net.status = 'NAME SAVED';
-  }
   else if (net.code.length < 8) net.code += name;
   showScreen();
 }
-
-const screen = label(lobby, 1.6,0.64, 0,1.15,4.66, 640,256);
-screen.rotation.y = Math.PI;
 const board = label(lobby, 2.6,0.65, 0,2.4,-4.62, 1024,256);
 const banner = label(camera, 0.55,0.07, 0,0.2,-0.8, 512,64);
 banner.material.depthTest = false; banner.renderOrder = 10; banner.visible = false;
@@ -433,6 +492,10 @@ const stopButton = button(0,0.345,-0.53, 0.6,0.13, 0, ['STOP / LEAVE'], () => {
 });
 let boardText = '';
 function updateLobby(){
+  for (const b of buttons){
+    if (b.tab) b.mesh.visible = b.tab === tab;
+    b.mesh.position.y = clock < (b.down || 0) ? b.y - 0.018 : b.y;
+  }
   const voting = M.phase === 'vote', picking = M.phase === 'idle' && !!choice;
   typeButtons.forEach(t => {
     t.b.mesh.visible = picking && t.game === choice;
@@ -454,7 +517,33 @@ function updateLobby(){
   if (boardText !== lines.join()){ boardText = lines.join(); board.say(...lines); }
 }
 function showScreen(){
-  screen.say((net.code || '________'), net.status, `NAME: ${save.name}`, `PLAYERS: ${net.others.size + 1}/15`);
+  const g = screen.canvas.getContext('2d');
+  g.fillStyle = '#0b1222'; g.fillRect(0,0,768,456);
+  g.textAlign = 'center';
+  ['ROOM','NAME','COLOR','SOUND'].forEach((n,i) => {
+    g.fillStyle = n === tab ? '#c060ff' : '#27324e'; g.fillRect(12+i*188,12,180,62);
+    g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(n, 102+i*188, 55);
+  });
+  const text = (t,y,size=40,color='#e8eefc') => { g.fillStyle = color; g.font = `bold ${size}px sans-serif`; g.fillText(t,384,y); };
+  if (tab === 'ROOM'){
+    text(net.room ? (net.isPublic ? 'PUBLIC LOBBY' : 'PRIVATE ROOM: ' + net.room) : 'NOT IN A ROOM', 140, 40, '#8fe0ff');
+    text('CODE: ' + (net.code || '________'), 215, 56);
+    text(`PLAYERS: ${net.others.size + 1} / 15`, 285);
+    text('TYPE A CODE AND JOIN, OR CREATE', 345, 28, '#9aa6c4');
+  } else if (tab === 'NAME'){
+    text('YOUR NAME: ' + save.name, 150, 44, '#8fe0ff');
+    text('NEW: ' + (net.code || '________'), 240, 56);
+    text('UP TO 8 LETTERS, THEN SAVE', 320, 28, '#9aa6c4');
+  } else if (tab === 'COLOR'){
+    g.fillStyle = '#' + rgbColor(save.rgb).toString(16).padStart(6,'0'); g.fillRect(284,100,200,160);
+    ['RED','GREEN','BLUE'].forEach((n,i) => { g.fillStyle = ['#ff6060','#60e070','#60a0ff'][i];
+      g.font = 'bold 44px sans-serif'; g.fillText(`${n} ${save.rgb[i]}`, 160+i*224, 340); });
+  } else {
+    text('SOUND EFFECTS: ' + save.sfx, 180, 48);
+    text('AMBIENCE: ' + save.amb, 270, 48);
+  }
+  text(net.status, 420, 28, '#ffd060');
+  screen.refresh();
 }
 
 // shop on the left wall
@@ -463,7 +552,7 @@ solid(lobby, SX,0.17,0.3, 0.7,0.34,2.0, 0x4a2a1c, 'wood');
 const shopSign = label(lobby, 1.8,0.7, -4.68,1.3,0.3, 640,256);
 shopSign.rotation.y = Math.PI/2;
 const shopTiles = [];
-[[FURS,'furs','fur',SX+0.17], [HATS,'hats','hat',SX-0.17]].forEach(([list,ownedKey,key,x]) =>
+[[HATS,'hats','hat',SX]].forEach(([list,ownedKey,key,x]) =>
   list.forEach((item, i) => {
     const price = item[item.length-1];
     const b = button(x, 0.345, 0.3 + (i-(list.length-1)/2)*0.32, 0.3,0.28, Math.PI/2, [item[0]], () => {
@@ -769,31 +858,31 @@ function part(group, geo, material, x,y,z, sx=1,sy=1,sz=1){
   const m = new THREE.Mesh(geo, material);
   m.position.set(x,y,z); m.scale.set(sx,sy,sz); group.add(m); return m;
 }
-const furColor = look => look.monster ? MONSTER_SKIN : FURS[look.fur][1];
+const furColor = look => look.monster ? 0x3a1530 : rgbColor(look.rgb);
+const furMat = color => cached('f'+color, () => new THREE.MeshLambertMaterial({color, map:paint('fur')}));
 // Chunky gorilla hands. Yours have jointed fingers; other players' are one solid piece.
-function makeApeHand(side, look, jointed){
-  const hand = new THREE.Group(), hair = mat(furColor(look)), skin = mat(SKIN);
-  part(hand, ball(0.07), hair, 0,0.006,0.005, 1.1,0.68,1.05);
-  part(hand, ball(0.058), skin, 0,-0.018,-0.006, 1.1,0.55,1.05);
+function makeApeHand(side, look, jointed){   // a round paw with three stubby toes
+  const hand = new THREE.Group(), hair = furMat(furColor(look)), pad = mat(FACE);
+  part(hand, ball(0.074), hair, 0,0.004,0, 1.1,0.78,1.08);
+  part(hand, ball(0.04), pad, 0,-0.045,0.012, 1.15,0.45,1);
   const fingers = [];
-  function finger(x,y,z,turn,size){
-    const root = new THREE.Group(); root.position.set(x,y,z); root.rotation.y = turn;
-    const bend = new THREE.Group(), tip = new THREE.Group(); tip.position.z = -0.045*size;
-    part(bend, capsule(0.022*size,0.03*size), hair, 0,0,-0.02*size).rotation.x = 1.57;
-    part(tip, capsule(0.02*size,0.022*size), skin, 0,0,-0.016*size).rotation.x = 1.57;
-    if (jointed){
-      bake(bend); bake(tip); bend.add(tip); root.add(bend); hand.add(root);
-      fingers.push({bend, tip, thumb:size > 1.1});
-    } else for (const [g,shift] of [[bend,0],[tip,-0.045*size]]) for (const m of [...g.children]){
-      const c = part(hand, m.geometry, m.material, x + Math.sin(turn)*(m.position.z+shift), y, z + m.position.z + shift);
-      c.rotation.x = 1.57;
+  function toe(x,z,turn,size){
+    const root = new THREE.Group(); root.position.set(x,-0.004,z); root.rotation.y = turn;
+    const bend = new THREE.Group(), tip = new THREE.Group(); tip.position.z = -0.028*size;
+    part(bend, ball(0.029*size), hair, 0,0,-0.01, 1,0.95,1.2);
+    part(tip, ball(0.025*size), hair, 0,-0.002,-0.008);
+    part(tip, ball(0.012*size), pad, 0,-0.022*size,-0.012, 1,0.5,1);
+    bake(bend); bake(tip);
+    if (jointed){ bend.add(tip); root.add(bend); hand.add(root); fingers.push({bend, tip, thumb:size > 1.05}); }
+    else for (const [g,shift] of [[bend,0],[tip,-0.028*size]]) for (const m of g.children){
+      const c = part(hand, m.geometry, m.material, x,-0.004,z+shift); c.position.add(m.position);
     }
   }
-  [-0.043,0,0.043].forEach(x => finger(x,0,-0.055, -x*1.6, 1));
-  finger(-side*0.066,-0.016,0.008, side*1.0, 1.15);
+  [-0.046,0,0.046].forEach(x => toe(x,-0.062, -x*2, 1));
+  toe(-side*0.072, 0.004, side*0.9, 1.1);
   hand.userData.curl = (trigger, grip) => fingers.forEach((f,i) => {
     const c = f.thumb ? Math.max(trigger,grip)*0.6 : i === (side < 0 ? 2 : 0) ? trigger : grip;
-    f.bend.rotation.x = -0.15 - c*1.1; f.tip.rotation.x = -0.2 - c*1.1;
+    f.bend.rotation.x = -c*0.9; f.tip.rotation.x = -c*0.9;
   });
   hand.userData.curl(0,0);
   return bake(hand);
@@ -816,37 +905,47 @@ function makeHat(kind){
   }
   return bake(h);
 }
-function makeApeHead(look){                  // faces -z
-  const head = new THREE.Group(), hair = mat(furColor(look));
-  part(head, ball(0.145), hair, 0,0.01,0.01, 1,1.08,1);
-  part(head, ball(0.08), hair, 0,0.09,0.015);
-  part(head, ball(0.1), mat(FACE), 0,-0.01,-0.075, 1.1,1,0.68);      // face plate
-  part(head, ball(0.072), mat(FACE), 0,-0.058,-0.11, 1.2,0.75,0.85); // muzzle
-  part(head, capsule(0.02,0.11), hair, 0,0.055,-0.13).rotation.z = 1.57;
+function makeApeHead(look){                  // faces -z: googly eyes, simple mouth, no nose
+  const head = new THREE.Group(), hair = furMat(furColor(look)), evil = !!look.monster;
+  part(head, ball(0.158), hair, 0,0.005,0.012, 1.04,1,0.98);
+  part(head, ball(0.118), mat(evil ? 0x8a5a78 : FACE), 0,-0.022,-0.062, 1.12,0.96,0.72);
   for (const s of [-1,1]){
-    part(head, ball(0.022), glowMat(BLACK), s*0.043,0.018,-0.14, 1,1.15,0.6);
-    part(head, ball(0.006), glowMat(0xffffff), s*0.038,0.027,-0.156);
-    part(head, ball(0.009), mat(BLACK), s*0.02,-0.038,-0.171);
-    part(head, ball(0.038), hair, s*0.148,0.02,0.01, 0.55,1,1);
-    part(head, ball(0.022), mat(FACE), s*0.165,0.02,0, 0.45,1,1);
+    const big = evil ? 1.3 : 1;
+    part(head, ball(0.05*big), glowMat(evil ? 0xffe86a : 0xffffff), s*0.056,0.042,-0.128, 1,1,0.72);
+    part(head, ball(0.021*big), glowMat(evil ? 0xc00000 : 0x0a0806), s*(0.056 - (evil ? 0.012 : -0.004)),0.042 + s*0.009,-0.128-0.036*big, 1,1,0.5);
+    part(head, ball(0.042), hair, s*0.158,0.03,0.012, 0.6,1,1);
+    if (evil){
+      part(head, capsule(0.016,0.09), mat(0x160812), s*0.062,0.108,-0.15).rotation.z = 1.57 + s*0.45;
+      part(head, cone(0.045,0.17,6), furMat(0x160812), s*0.11,0.185,0).rotation.z = -s*0.55;
+    }
   }
-  part(head, capsule(0.005,0.06), mat(BLACK), 0,-0.082,-0.17).rotation.z = 1.57;
+  if (evil){
+    part(head, ball(0.062), glowMat(0x14000a), 0,-0.068,-0.122, 1.35,0.62,0.45);
+    for (let i=0;i<5;i++){
+      part(head, cone(0.014,0.04,4), glowMat(0xf4ecd0), -0.056+i*0.028,-0.047,-0.152).rotation.x = 3.14;
+      if (i<4) part(head, cone(0.012,0.032,4), glowMat(0xf4ecd0), -0.042+i*0.028,-0.092,-0.148);
+    }
+  } else {
+    part(head, new THREE.TorusGeometry(0.046,0.007,8,16,2.4), glowMat(0x3a150e), 0,-0.042,-0.147).rotation.z = 3.14 + 0.37;
+  }
+  for (let i=0;i<3;i++) part(head, cone(0.028,0.085,6), hair, (i-1)*0.038,0.168,0).rotation.z = -(i-1)*0.4;   // tuft
   bake(head);
-  if (look.hat) head.add(makeHat(look.hat));
+  if (look.hat && !evil) head.add(makeHat(look.hat));
   return head;
 }
 function makeTorso(look){
-  const t = new THREE.Group(), hair = mat(furColor(look));
-  part(t, ball(0.19), hair, 0,-0.27,0.09, 1.2,0.95,0.85);
-  part(t, ball(0.13), hair, 0,-0.42,0.09, 1.05,1,0.85);
-  for (const s of [-1,1]) part(t, ball(0.085), hair, s*0.17,-0.22,0.07);
-  part(t, ball(0.13), mat(FACE), 0,-0.3,-0.04, 1.15,0.95,0.3);
+  const t = new THREE.Group(), hair = furMat(furColor(look));
+  part(t, ball(0.19), hair, 0,-0.26,0.08, 1.18,0.98,0.86);
+  part(t, ball(0.14), hair, 0,-0.41,0.08, 1.05,1,0.88);
+  part(t, ball(0.11), hair, 0,-0.14,0.05);                        // neck
+  for (const s of [-1,1]) part(t, ball(0.09), hair, s*0.17,-0.22,0.07);
+  part(t, ball(0.135), mat(look.monster ? 0x8a5a78 : FACE), 0,-0.31,-0.045, 1.1,1,0.3);
   return bake(t);
 }
 function makeArm(look){
-  const hair = mat(furColor(look));
-  const upper = new THREE.Mesh(tube(0.052,0.066,1,10), hair), fore = new THREE.Mesh(tube(0.068,0.05,1,10), hair),
-        elbow = new THREE.Mesh(ball(0.056), hair);
+  const hair = furMat(furColor(look));
+  const upper = new THREE.Mesh(tube(0.058,0.07,1,12), hair), fore = new THREE.Mesh(tube(0.072,0.056,1,12), hair),
+        elbow = new THREE.Mesh(ball(0.062), hair);
   return [upper, fore, elbow];
 }
 function stretch(mesh, from, to){
@@ -873,7 +972,7 @@ function makeTag(name, dev){
   const g = c.getContext('2d');
   g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000';
   const line = (text, y, size, color) => { g.font = `bold ${size}px sans-serif`; g.strokeText(text,128,y); g.fillStyle = color; g.fillText(text,128,y); };
-  if (dev) line('DEVELOPER', 50, 36, '#c060ff');
+  if (dev) line('OWNER', 50, 40, '#c060ff');
   line(name, 104, 42, '#ffffff');
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthWrite:false, fog:false}));
@@ -884,14 +983,14 @@ function makeBody(look, name, dev, jointed=false){
           arms:[makeArm(look), makeArm(look)], hands:[makeApeHand(-1,look,jointed), makeApeHand(1,look,jointed)],
           tag:makeTag(name, dev)};
 }
-function monsterFace(){                      // the monster head turned to face like an ape head
-  const g = new THREE.Group(), face = makeMonsterHead();
-  face.scale.set(0.62,0.62,0.62); face.rotation.y = Math.PI; g.add(face); return g;
+function monsterFace(){                      // a bigger, angrier gorilla head with an aura
+  const g = new THREE.Group(), face = makeApeHead({rgb:[0,0,0], hat:0, monster:true});
+  face.scale.set(1.5,1.5,1.5); g.add(face); glow(g, 0xa020c0, 0.9, 0,0,0.1); return g;
 }
 const bodyParts = b => [b.head, b.torso, b.tag, ...b.arms.flat(), ...b.hands];
 
 let me = null, meMonster = false;
-const myLook = () => ({fur:save.fur, hat:save.hat, monster:meMonster});
+const myLook = () => ({rgb:save.rgb, hat:save.hat, monster:meMonster});
 function dressUp(){
   if (me) scene.remove(...bodyParts(me));
   me = makeBody(myLook(), save.name, save.dev, true);
@@ -954,19 +1053,7 @@ function reach(h){
   return h.grip.position.clone().sub(shoulder).multiplyScalar(ARM_LENGTH).add(shoulder).add(rig.position);
 }
 
-function updateHand(h, dt){
-  const target = reach(h);
-  if (!h.ready){ h.pos.copy(target); h.last.copy(h.grip.position); h.ready = true; }
-  const lift = h.grip.position.clone().sub(h.last).dot(h.normal)/dt;
-  h.speed = h.grip.position.distanceTo(h.last)/dt;
-  h.last.copy(h.grip.position);
-
-  if (h.planted){
-    const off = target.clone().sub(h.pos);
-    if (off.dot(h.normal) > 0.045 || lift > 0.35 || off.length() > 0.55 || h.box?.sinking) h.planted = false;
-    else if (h.normal.y < 0.5) h.pos.y -= 0.6*dt;
-    return;
-  }
+function sweep(h, target){          // move a free hand, stopping at the first surface
   const move = target.clone().sub(h.pos);
   const steps = Math.min(40, Math.max(1, Math.ceil(move.length()/0.04)));
   move.divideScalar(steps);
@@ -974,119 +1061,103 @@ function updateHand(h, dt){
     h.pos.add(move);
     const hit = closestHit(h.pos, HAND_R);
     if (hit){
-      h.pos.copy(hit.point).addScaledVector(hit.normal, HAND_R + 0.003);
-      h.normal.copy(hit.normal);
-      h.planted = true;
-      h.box = hit.box;
-      if (h.speed > 0.25){ sfx.slap(hit.kind, h.pos, h.speed); buzz(h, 0.4, 40); }
-      return;
+      h.pos.copy(hit.point).addScaledVector(hit.normal, HAND_R + 0.002);
+      h.normal.copy(hit.normal); h.box = hit.box; h.planted = true;
+      return hit;
     }
   }
+  return null;
+}
+function updateHand(h, dt){
+  const target = reach(h);
+  if (!h.ready){ h.pos.copy(target); h.last.copy(h.grip.position); h.ready = true; }
+  const moved = h.grip.position.clone().sub(h.last);
+  const lift = moved.dot(h.normal)/dt;
+  h.speed = moved.length()/dt;
+  h.last.copy(h.grip.position);
+
+  if (h.planted){
+    const off = target.clone().sub(h.pos);
+    const away = off.dot(h.normal);
+    const stretched = off.length() > 0.32;
+    if (away > 0.025 || (lift > 0.2 && away > -0.02) || stretched || h.box?.sinking){
+      h.planted = false;
+      // A hand caught behind a corner starts again from the shoulder, never through a wall
+      if (stretched){ h.pos.copy(headWorld()); h.pos.y -= 0.2; sweep(h, target); }
+      return;
+    }
+    if (h.normal.y < 0.5) h.pos.y -= 0.6*dt;
+    return;
+  }
+  const hit = sweep(h, target);
+  if (hit && h.speed > 0.35){ sfx.slap(hit.kind, h.pos, h.speed); buzz(h, 0.25, 25); }
 }
 
 function movePlayer(dt){
-  const pull = V(); let count = 0;
+  const pull = V(); let weight = 0;
   for (const h of hands){
     if (!h.live) continue;
     updateHand(h, dt);
-    if (h.planted){ pull.add(h.pos.clone().sub(reach(h))); count++; }
+    if (h.planted){           // a resting hand must not drag against the pushing one
+      const w = 0.12 + h.speed;
+      pull.addScaledVector(h.pos.clone().sub(reach(h)), w); weight += w;
+    }
   }
-  if (count){
-    velocity.lerp(pull.divideScalar(count*dt).clampLength(0, 7), 1 - Math.exp(-55*dt));
+  if (weight){
+    velocity.lerp(pull.divideScalar(weight*dt).clampLength(0, 7.5), 1 - Math.exp(-70*dt));
     history.push(velocity.clone());
-    if (history.length > 6) history.shift();
+    if (history.length > 7) history.shift();
   } else {
     if (wasPlanted && history.length){
       const avg = history.reduce((a,v) => a.add(v), V()).divideScalar(history.length);
-      if (avg.length() > 1){ velocity.copy(avg.multiplyScalar(JUMP_BOOST)).clampLength(0, 7); sfx.jump(); }
+      const best = history.reduce((a,v) => v.length() > a.length() ? v : a, V());
+      const launch = avg.addScaledVector(best.clone().sub(avg), 0.4);
+      if (launch.length() > 0.9){ velocity.copy(launch.multiplyScalar(JUMP_BOOST)).clampLength(0, 7.5); if (launch.length() > 2.5) sfx.jump(); }
       history.length = 0;
     }
-    velocity.y = Math.max(-8, velocity.y - (clock < lightUntil ? 3.5 : 9.8)*dt);
+    velocity.y = Math.max(-9, velocity.y - (clock < lightUntil ? 3.5 : 9.8)*dt);
   }
-  wasPlanted = count > 0;
+  wasPlanted = weight > 0;
 
   const step = velocity.clone().multiplyScalar(dt/4);
   for (let i=0;i<4;i++){
     rig.position.add(step);
-    const body = headWorld(); body.y -= BODY_DROP;
-    const hit = closestHit(body, BODY_R);
-    if (!hit) continue;
-    rig.position.add(hit.point.addScaledVector(hit.normal, BODY_R).sub(body));
-    const into = velocity.dot(hit.normal);
-    if (hit.kind === 'tramp' && hit.normal.y > 0.7){
-      if (velocity.y < 1){ velocity.y = Math.min(8, Math.max(5.5, -velocity.y*1.05)); sfx.boing(); }
-      continue;
-    }
-    if (into < 0){
-      if (into < -3) sfx.land();
-      velocity.addScaledVector(hit.normal, -into);
-    }
-    if (!count && hit.normal.y > 0.7){
-      velocity.x *= Math.exp(-3*dt); velocity.z *= Math.exp(-3*dt);
+    for (let pass=0;pass<3;pass++){      // several passes so corners do not snag
+      const body = headWorld(); body.y -= BODY_DROP;
+      const hit = closestHit(body, BODY_R);
+      if (!hit) break;
+      rig.position.add(hit.point.addScaledVector(hit.normal, BODY_R).sub(body));
+      const into = velocity.dot(hit.normal);
+      if (hit.kind === 'tramp' && hit.normal.y > 0.7){
+        if (velocity.y < 1){ velocity.y = Math.min(8, Math.max(5.5, -velocity.y*1.05)); sfx.boing(); }
+        break;
+      }
+      if (into < 0){ if (into < -3) sfx.land(); velocity.addScaledVector(hit.normal, -into); }
+      if (!weight && hit.normal.y > 0.7){ velocity.x *= Math.exp(-0.6*dt); velocity.z *= Math.exp(-0.6*dt); }
     }
   }
 }
 
 // ---------- Monster ----------
 function makeMonsterHead(){                   // faces +z
-  const head = new THREE.Group();
-  piece(head, ball(0.32), MONSTER_SKIN, 0,0,0);
-  piece(head, cube(0.5,0.1,0.2), MONSTER_SKIN, 0,0.14,0.22);
-  piece(head, ball(0.075), EYE_COLOR, -0.12,0.05,0.28, true);
-  piece(head, ball(0.045), EYE_COLOR,  0.13,0.07,0.29, true);
-  piece(head, cube(0.34,0.17,0.1), 0x050000, 0,-0.15,0.27, true);
-  for (let i=0;i<6;i++){
-    const x = -0.14 + i*0.056;
-    piece(head, cube(0.032,0.07,0.03), 0xd8cfa8, x,-0.09 - (i%2)*0.015,0.33);
-    piece(head, cube(0.032,0.06,0.03), 0xd8cfa8, x,-0.21 + (i%3)*0.012,0.33);
-  }
-  for (let i=0;i<5;i++)
-    piece(head, cube(0.07,0.012,0.012), 0xb8b0a0, 0.06 + i*0.012, 0.27 - i*0.045, 0.25 + i*0.012).rotation.z = 0.5;
-  for (const s of [-1,1]){
-    piece(head, cone(0.08,0.34,8), 0x6b6258, s*0.22,0.34,0).rotation.z = -s*0.5;     // horns
-    piece(head, cone(0.07,0.22,8), MONSTER_SKIN, s*0.34,0.08,0).rotation.z = -s*1.3; // ears
-    piece(head, ring(0.085,0.022,14), 0x0d0507, s*0.125,0.055,0.27);                 // eye sockets
-    piece(head, cone(0.018,0.11,6), 0xd8cfa8, s*0.15,-0.11,0.34).rotation.x = 3.14;  // fangs
-  }
-  piece(head, ball(0.018), 0x000000, -0.12,0.05,0.352, true);
-  piece(head, ball(0.012), 0x000000, 0.13,0.07,0.336, true);
-  piece(head, cube(0.2,0.04,0.06), 0x7a1418, 0,-0.2,0.3, true);                      // tongue
-  for (let i=0;i<14;i++) piece(head, cone(0.025,0.14,5), 0x120a0e, Math.sin(i*2.3)*0.2, 0.27+(i%3)*0.02, -0.05-(i%4)*0.05).rotation.x = -0.7;
-  return bake(head);
+  const g = new THREE.Group(), face = makeApeHead({rgb:[0,0,0], hat:0, monster:true});
+  face.scale.set(1.9,1.9,1.9); face.rotation.y = Math.PI; g.add(face); return g;
 }
 function makeMonster(){
-  const body = new THREE.Group();
-  const skin = mat(MONSTER_SKIN), dark = mat(0x140d11), bone = mat(0xc9c0a0), thread = mat(0xb8b0a0);
-  const cap = (r,l) => new THREE.CapsuleGeometry(r,l,4,12);
-  part(body, cap(0.34,0.35), skin, 0,1.32,0, 1.15,1,0.75);                  // chest
-  part(body, cap(0.22,0.2), skin, 0,0.92,0, 1,1,0.8);                       // belly
-  for (let i=0;i<5;i++){
-    part(body, cone(0.06,0.28,6), mat(0x6b6258), 0,1.66-i*0.17,-0.29).rotation.x = -1.57;
-    for (const s of [-1,1]) part(body, cap(0.016,0.2), mat(0x9a8f80), s*0.18,1.46-i*0.1,0.265).rotation.z = 1.57 + s*0.25;
-    part(body, cube(0.14,0.016,0.02), thread, 0,1.56-i*0.11,0.29).rotation.z = i%2 ? 0.35 : -0.35;
-  }
-  part(body, ball(0.13), mat(0x6a0d10), 0.19,1.05,0.15, 1,1,0.6);
-  for (let i=0;i<4;i++) part(body, cube(0.24,0.014,0.02), thread, 0.19,0.97+i*0.055,0.24);
-  part(body, ring(0.27,0.045,18), mat(0x55585c), 0,1.72,0.05).rotation.x = 1.57;
-  for (let i=0;i<7;i++) part(body, ring(0.055,0.014,8), mat(0x777b80), 0.07,1.62-i*0.085,0.35).rotation.y = i%2*1.57;
-  for (const s of [-1,1]){
-    part(body, ball(0.25), skin, s*0.36,1.57,0);
-    part(body, cap(0.13,0.55), skin, s*0.21,0.47,0);
-    part(body, ball(0.13), dark, s*0.21,0.08,0.08, 1.2,0.6,1.7);
-    for (let i=0;i<3;i++) part(body, cone(0.025,0.13,6), bone, s*0.21-0.08+i*0.08,0.05,0.33).rotation.x = 1.57;
-  }
-  bake(body);
-  const head = makeMonsterHead(); head.position.set(0,1.98,0.18); body.add(head);
-  const arms = [-1,1].map(side => {
-    const arm = new THREE.Group(); arm.position.set(side*0.55,1.62,0); body.add(arm);
-    part(arm, cap(0.11,0.55), skin, 0,-0.35,0);
-    part(arm, ball(0.12), mat(0x3a2a30), 0,-0.72,0);
-    part(arm, cap(0.095,0.55), skin, 0,-1.08,0.03).rotation.x = -0.1;
-    part(arm, ball(0.15), dark, 0,-1.47,0.07, 1,1.1,0.8);
-    for (let i=0;i<4;i++) part(arm, cone(0.028,0.26,6), bone, -0.1+i*0.066,-1.68,0.11).rotation.x = 2.9;
-    for (let i=0;i<5;i++) part(arm, cube(0.2,0.014,0.014), thread, 0,-0.32-i*0.035,0.11).rotation.z = i%2 ? 0.4 : -0.4;
-    return bake(arm);
+  const body = new THREE.Group(), look = {rgb:[0,0,0], hat:0, monster:true}, big = 2.3;
+  const trunk = makeTorso(look); trunk.scale.set(big,big,big); trunk.position.y = 1.7; trunk.rotation.y = Math.PI; body.add(trunk);
+  const head = makeMonsterHead(); head.position.set(0,1.72,0.2); body.add(head);
+  const hair = furMat(furColor(look));
+  const arms = [-1,1].map(side => {           // long knuckle-walking arms
+    const arm = new THREE.Group(); arm.position.set(side*0.5,1.25,0.05); body.add(arm);
+    part(arm, tube(0.15,0.11,0.65,12), hair, 0,-0.32,0);
+    part(arm, ball(0.13), hair, 0,-0.64,0);
+    part(arm, tube(0.12,0.17,0.6,12), hair, 0,-0.92,0);
+    const paw = makeApeHand(side, look, false); paw.scale.set(2.3,2.3,2.3); paw.position.y = -1.2; arm.add(paw);
+    return arm;
   });
+  for (const s of [-1,1]) part(body, ball(0.16), hair, s*0.2,0.5,-0.12, 1,1.5,1.1);
+  glow(body, 0xa020c0, 2.4, 0,1.3,-0.2);
   const shade = shadow(0.6);
   scene.add(body);
   return {body, arms, shade, step:0, growl:0, last:V()};
@@ -1099,7 +1170,8 @@ function walk(bot, goal, speed, dt){           // moves along the ground, over c
   const at = bot.body.position;
   const to = goal.clone().sub(at).setY(0);
   const dist = to.length();
-  if (dist > 0.05) at.addScaledVector(to.normalize(), Math.min(speed*dt, dist));
+  const push = 0.25 + 1.2*Math.abs(Math.sin((bot.gait = (bot.gait||0) + dt*speed*2.2)));
+  if (dist > 0.05) at.addScaledVector(to.normalize(), Math.min(speed*push*dt, dist));
   bot.body.rotation.y = Math.atan2(to.x, to.z);
   let floor = 0;
   for (const box of worlds[M.map].group.userData.solids){
@@ -1137,7 +1209,8 @@ function animateBots(now){
     const moved = at.distanceTo(bot.last);
     bot.last.copy(at);
     if (moved < 0.003 || !bot.body.visible) continue;
-    bot.arms.forEach((arm,i) => arm.rotation.x = -0.6 + Math.sin(now*7 + i*Math.PI)*0.8);
+    const swing = Math.sin(bot.gait||0);
+    bot.arms.forEach(arm => arm.rotation.x = -0.35 - swing*0.75);
     const n = near(at);
     if (now > bot.step){ tone(75, 0.16, 0.45*n, 'triangle', 40); bot.step = now + 0.38; }
     if (now > bot.growl){ tone(58 + Math.random()*20, 0.9, 0.4*n, 'sawtooth', 38); bot.growl = now + 3 + Math.random()*4; }
@@ -1146,11 +1219,11 @@ function animateBots(now){
 
 // little runaway apes for solo games
 const prey = [0,1,2,3].map(i => {
-  const look = {fur:i+1, hat:0}, g = new THREE.Group();
+  const look = {rgb:[[9,2,2],[2,4,9],[2,8,3],[9,7,1]][i], hat:0}, g = new THREE.Group();
   const head = makeApeHead(look); head.position.y = 0.7; g.add(head);
   const torso = makeTorso(look); torso.position.y = 0.7; g.add(torso);
   for (const s of [-1,1]){
-    part(g, tube(0.05,0.065,0.45,8), mat(FURS[look.fur][1]), s*0.24,0.27,-0.04).rotation.z = s*0.28;
+    part(g, tube(0.05,0.065,0.45,8), furMat(furColor(look)), s*0.24,0.27,-0.04).rotation.z = s*0.28;
     part(g, ball(0.07), mat(SKIN), s*0.31,0.07,-0.05);
   }
   const mark = piece(g, ball(0.07), 0xff2010, 0,1.15,0, true);
@@ -1203,7 +1276,7 @@ function drivePrey(now, dt, player){
 
 // ---------- Online rooms (players connect directly to the room's host) ----------
 const MAX_PLAYERS = 15;
-const PREFIX = 'monkii-v6-';
+const PREFIX = 'monkii-v7-';
 const net = {peer:null, host:false, links:[], room:'', code:'', isPublic:false, status:'PICK A GAME', others:new Map(), turn:0};
 const isHost = () => !net.room || net.host;
 const myId = () => net.peer?.id || 'me';
@@ -1226,12 +1299,13 @@ function applyState(id, s){
   if (!o){ net.others.set(id, o = {body:null, look:'', pos:V(), hands:[V(),V()], place:'lobby'}); sfx.join(); showScreen(); }
   o.state = s; o.place = worlds[s.m] ? s.m : 'lobby';
   o.pos.set(...s.h); o.hands[0].set(...s.a); o.hands[1].set(...s.b);
-  const look = {fur: FURS[s.f] ? s.f : 0, hat: HATS[s.t] ? s.t : 0, monster: M.phase === 'play' && M.mon.includes(id)};
-  const name = String(s.n || 'APE').replace(/[^A-Z0-9]/g,'').slice(0,8) || 'APE';
-  const key = [look.fur, look.hat, look.monster, name, !!s.d].join();
+  const look = {rgb: num(s.c) ? s.c.map(v => Math.max(0,Math.min(9,v|0))) : [5,3,1], hat: HATS[s.t] ? s.t : 0, monster: M.phase === 'play' && M.mon.includes(id)};
+  if (s.o && o.proof !== String(s.o)){ o.proof = String(s.o); checkOwner(id, s.o).then(ok => { o.owner = ok; }); }
+  const name = cleanName(s.n) || 'APE';
+  const key = [look.rgb, look.hat, look.monster, name, !!o.owner].join();
   if (o.look !== key){
     dropBody(o); o.look = key;
-    o.body = makeBody(look, name, !!s.d);
+    o.body = makeBody(look, name, !!o.owner);
     scene.add(...bodyParts(o.body));
   }
   const b = o.body;
@@ -1246,7 +1320,7 @@ function applyState(id, s){
 function myState(){
   const h = headWorld(), pair = [...hands].sort((a,b) => a.side - b.side);
   return {h:[h.x,h.y,h.z], y:me.torso.rotation.y, a:[pair[0].pos.x,pair[0].pos.y,pair[0].pos.z],
-          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:place, f:save.fur, t:save.hat, n:save.name, d:save.dev?1:0};
+          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:place, c:save.rgb, t:save.hat, n:save.name, o:net.proof};
 }
 function worldMessage(){
   const players = [[myId(), myState()]];
@@ -1291,7 +1365,7 @@ function joinRoom(code, ready, isPublic=false){
   net.room = code; net.isPublic = isPublic;
   setStatus('CONNECTING...');
   const fail = () => { if (live()){ sfx.error(); leaveRoom(); setStatus('COULD NOT CONNECT, TRY AGAIN'); } };
-  const done = () => { sfx.join(); setStatus(isPublic ? 'IN A PUBLIC LOBBY' : 'PRIVATE ROOM ' + code); ready?.(); };
+  const done = () => { signOwner(myId()).then(x => { if (live()) net.proof = x; }); sfx.join(); setStatus(isPublic ? 'IN A PUBLIC LOBBY' : 'PRIVATE ROOM ' + code); ready?.(); };
 
   const peer = net.peer = new window.Peer(PREFIX + code);
   peer.on('open', () => { if (live()){ net.host = true; done(); } });
@@ -1547,18 +1621,19 @@ function updateButtons(){
     if (!h.live) continue;
     let best = null, bestDistance = Infinity;
     for (const b of buttons){
-      if (!b.mesh.visible) continue;
+      if (!b.mesh.visible || (b.tab && b.tab !== tab)) continue;
       const dx = h.pos.x-b.x, dz = h.pos.z-b.z;
       if (Math.abs(dx) > b.hx || Math.abs(dz) > b.hz || Math.abs(h.pos.y-b.y-0.07) > 0.09) continue;
       const d = Math.hypot(dx,dz);
       if (d < bestDistance){ best = b; bestDistance = d; }
     }
-    if (best && h.over !== best && clock > (h.wait || 0)){ sfx.key(); buzz(h, 0.6, 40); h.wait = clock + 0.3; best.action(); }
+    if (best && h.over !== best && clock > (h.wait || 0)){ sfx.key(); buzz(h, 0.4, 30); h.wait = clock + 0.22; best.down = clock + 0.12; best.action(); }
     h.over = best;
   }
 }
 
-function ambience(now){
+function ambience(now){ ambient = true; ambienceSounds(now); ambient = false; }
+function ambienceSounds(now){
   if (place === 'lobby' || place === 'town'){
     if (now > nextAmbient){ tone([784,880,1047,1175,1319][Math.floor(Math.random()*5)], 1.2, 0.03); nextAmbient = now + 0.5 + Math.random()*1.6; }
   } else if (worlds[place].lava){
