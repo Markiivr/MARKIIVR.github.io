@@ -46,18 +46,46 @@ const MONSTER_START_SPEED = 1.4, MONSTER_TOP_SPEED = 3.0;
 
 const HAND_R = 0.07, BODY_R = 0.22, BODY_DROP = HEAD_HEIGHT - BODY_R;
 const LOBBY_X = 0, LAVA_X = 0;        // only one map is shown at a time
-const GAMES = {survive:'NORMAL', hunt:'BE THE MONSTER', lava:'FLOOR IS LAVA'};
-const MAPS = {survive:['reactor','town'], hunt:['backrooms','tramp'], lava:['cave','furnace']};
-const FURS = [['BROWN',0x7a4e30,0],['BLACK',0x34302e,40],['SILVER',0xb9bec4,80],
-              ['RED',0xb0402a,80],['BLUE',0x3f6fb5,120],['GOLD',0xe0b13c,250]];
-const HATS = [['NO HAT',0],['SANTA',60],['TOP HAT',100],['HORNS',140],['CROWN',300]];
+const GAMES = {survive:'NORMAL', hunt:'BE THE MONSTER', lava:'FLOOR IS LAVA', tag:'TAG'};
+const THEMES = {village:'SNOW VILLAGE', resort:'SKI RESORT', factory:'TOY FACTORY'};
+const themed = mode => Object.keys(THEMES).map(t => t + '_' + mode);
+const MAPS = {survive:['reactor','town',...themed('survive')], hunt:['backrooms','tramp',...themed('hunt')],
+              lava:['cave','furnace',...themed('lava')], tag:['town','tramp',...themed('tag')]};
+const isHub = key => key === 'lobby' || key === 'shop' || key === 'lair';
+// everything you can buy: [id, slot, name, coins, christmas]
+const SLOTS = ['hat','glasses','shirt','gloves','held'];
+const ITEMS = [
+  ['santa','hat','SANTA HAT',60,1],['antlers','hat','ANTLERS',80,1],['snowbuddy','hat','SNOW BUDDY',90,1],
+  ['tophat','hat','TOP HAT',100],['horns','hat','HORNS',140],['crown','hat','CROWN',300],
+  ['round','glasses','ROUND',50],['shades','glasses','SHADES',90],['star','glasses','STAR',120,1],['goggles','glasses','SKI GOGGLES',110,1],
+  ['redtee','shirt','RED TEE',70],['stripes','shirt','STRIPES',90],['hoodie','shirt','HOODIE',150],['knit','shirt','XMAS KNIT',130,1],['coat','shirt','SANTA COAT',220,1],
+  ['boxing','gloves','BOXING',120],['black','gloves','BLACK',80],['mittens','gloves','MITTENS',90,1],['golden','gloves','GOLD',260],
+  ['banana','held','BANANA',60],['cane','held','CANDY CANE',70,1],['present','held','PRESENT',90,1],['snowball','held','SNOWBALL',50,1],
+  ['lantern','held','LANTERN',140],['hammer','held','FOAM HAMMER',180]
+].map(([id,slot,name,price,xmas]) => ({id,slot,name,price,xmas:!!xmas}));
+const ITEM = id => ITEMS.find(i => i.id === id);
+const cleanWear = w => Object.fromEntries(SLOTS.filter(k => ITEM(w?.[k])?.slot === k).map(k => [k, w[k]]));
+const MONSTERS = {basic:{name:'MONKII BEAST', price:0, level:1}, titan:{name:'TITAN', price:1500, level:10}};
 
 // ---------- Saved progress (stays on this headset) ----------
-let save = {coins:0, fur:0, hat:0, furs:[0], hats:[0]};
+let save = {coins:0, xp:0};
 try {
   const d = JSON.parse(localStorage.getItem('monkii-save'));
-  if (d && Array.isArray(d.furs) && Array.isArray(d.hats)) save = {...save, ...d};
+  if (d && typeof d === 'object') save = {...save, ...d};
 } catch (e) {}
+if (!Array.isArray(save.own)){                       // hats bought in the old shop carry over
+  const old = [null,'santa','tophat','horns','crown'];
+  save.own = (Array.isArray(save.hats) ? save.hats : []).map(i => old[i]).filter(Boolean);
+  save.wear = old[save.hat] ? {hat:old[save.hat]} : {};
+}
+save.wear = cleanWear(save.wear);
+save.monsters = Array.isArray(save.monsters) ? save.monsters : [];
+save.monster = MONSTERS[save.monster] ? save.monster : 'basic';
+save.xp = Number.isFinite(save.xp) ? save.xp : 0;
+const level = () => save.dev ? 99 : 1 + Math.floor(Math.sqrt(save.xp/60));
+const owns = id => save.dev || save.own.includes(id);
+const hasMonster = k => k === 'basic' || save.dev || save.monsters.includes(k) || level() >= MONSTERS[k].level;
+const myMonster = () => hasMonster(save.monster) ? save.monster : 'basic';
 save.name ||= 'APE' + Math.floor(100 + Math.random()*900);
 // OWNER is proven with a private key that only the owner's link contains.
 // The page holds just the public half, so nobody else can sign as the owner.
@@ -352,7 +380,7 @@ for (let i=0;i<30;i++)                                   // string lights
   piece(lightSets[i%2], ball(0.05), [0xff3030,0x50e060,0xffd040][i%3],
     L-4.5 + i*0.31, 2.6 + Math.sin(i*0.9)*0.08, -4.66, true);
 lightSets.forEach(bake);
-[[-2.3,-3.6,0.45,0xb3202a],[-3.6,-2,0.6,0x1f5fbf],[-2.5,-2.5,0.3,0xd9a520],[3.8,3.8,0.7,0x1d7a3a]]
+[[-2.3,-3.6,0.45,0xb3202a],[-3.6,-2,0.6,0x1f5fbf],[-3.3,-0.9,0.3,0xd9a520],[3.8,3.8,0.7,0x1d7a3a]]
   .forEach(([x,z,size,color]) => {
     solid(lobby, L+x,size/2,z, size,size,size, color, 'wood');
     piece(lobby, cube(size*1.02,size*1.02,size*0.14), 0xf4f0e6, L+x,size/2,z);
@@ -401,14 +429,14 @@ function label(group, w,h,x,y,z, px=512, py=128){
 
 // ---------- Lobby buttons, keyboard, menus and shop ----------
 const buttons = [];
-function button(x,y,z,w,d,turn,lines,action){
+function button(x,y,z,w,d,turn,lines,action,group=lobby){
   const px = 256, py = Math.max(64, Math.round(px*d/w));
-  const m = label(lobby, w,d,x,y,z, px,py);
+  const m = label(group, w,d,x,y,z, px,py);
   m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI/2, turn, 0);
   m.say(...lines);
   const sideways = Math.abs(Math.sin(turn)) > 0.5;
   part(m, cube(w*0.98,d*0.98,0.028), mat(0x3b3f52), 0,0,-0.016);
-  const b = {name:lines.join(' '), mesh:m, x, y, z, hx:(sideways?d:w)/2 + 0.012, hz:(sideways?w:d)/2 + 0.012, action};
+  const b = {name:lines.join(' '), mesh:m, group, x, y, z, hx:(sideways?d:w)/2 + 0.012, hz:(sideways?w:d)/2 + 0.012, action};
   buttons.push(b);
   return b;
 }
@@ -455,23 +483,24 @@ const board = label(lobby, 2.6,0.65, 0,2.4,-4.62, 1024,256);
 const banner = label(camera, 0.55,0.07, 0,0.2,-0.8, 512,64);
 banner.material.depthTest = false; banner.renderOrder = 10; banner.visible = false;
 
-// the three modes
+// the four modes (walking into a portal starts one too)
 let choice = null, choiceType = '';
+const lastType = {survive:'classic', hunt:'one', lava:'survive', tag:'tag'};
 Object.entries(GAMES).forEach(([game, title], i) => {
-  const x = (i-1)*0.62, z = -1.3;
-  solid(lobby, x,0.17,z, 0.5,0.34,0.36, [0xc0282a,0x6a2a9a,0xe06a10][i], 'wood');
+  const x = (i-1.5)*0.52, z = -1.3;
+  solid(lobby, x,0.17,z, 0.46,0.34,0.36, [0xc0282a,0x6a2a9a,0xe06a10,0x1f7a4a][i], 'wood');
   const words = title.split(' ');
-  button(x,0.345,z, 0.46,0.32, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words, () => {
+  button(x,0.345,z, 0.43,0.32, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words, () => {
     if (M.phase !== 'idle') return setStatus('A GAME IS ALREADY QUEUED');
-    choice = game; choiceType = {survive:'classic', hunt:'one', lava:'survive'}[game];
+    choice = game; choiceType = lastType[game];
     setStatus(title + ': PICK AND PRESS PLAY');
   });
 });
 solid(lobby, 0,0.17,-0.68, 1.5,0.34,0.44, 0x2b211b, 'wood');
-const TYPES = {survive:[], hunt:[['one','1 MONSTER'],['two','2 MONSTERS'],['infect','INFECTION']], lava:[['survive','SURVIVE'],['tag','TAG']]};
+const TYPES = {hunt:[['one','1 MONSTER'],['two','2 MONSTERS'],['infect','INFECTION']]};
 const typeButtons = [];
 for (const [game,list] of Object.entries(TYPES)) list.forEach(([type,title], i) => {
-  const b = button((i-(list.length-1)/2)*0.47, 0.345, -0.79, 0.44,0.17, 0, [title], () => { choiceType = type; });
+  const b = button((i-(list.length-1)/2)*0.47, 0.345, -0.79, 0.44,0.17, 0, [title], () => { choiceType = lastType[game] = type; });
   typeButtons.push({b, game, type});
 });
 function queue(isPublic){
@@ -485,7 +514,7 @@ function queue(isPublic){
 }
 const publicButton = button(-0.36,0.345,-0.57, 0.66,0.18, 0, ['PUBLIC'], () => queue(true));
 const privateButton = button(0.36,0.345,-0.57, 0.66,0.18, 0, ['PRIVATE / SOLO'], () => queue(false));
-const votes = [-1,1].map((s,i) => button(s*0.36,0.345,-0.74, 0.68,0.24, 0, ['MAP'], () => act({t:'vote', v:i})));
+const votes = [0,1,2].map(i => button((i-1)*0.48,0.345,-0.74, 0.46,0.24, 0, ['MAP'], () => act({t:'vote', v:i})));
 const stopButton = button(0,0.345,-0.53, 0.6,0.13, 0, ['STOP / LEAVE'], () => {
   if (net.room) leaveRoom(); else resetMatch();
   net.status = 'PICK A GAME'; showScreen();
@@ -504,17 +533,19 @@ function updateLobby(){
   publicButton.mesh.visible = privateButton.mesh.visible = picking;
   stopButton.mesh.visible = M.phase !== 'idle';
   votes.forEach((b,i) => {
-    b.mesh.visible = voting;
-    if (!voting) return;
+    const w = voting && worlds[M.opts?.[i]];
+    b.mesh.visible = !!w;
+    if (!w) return;
     const count = Object.values(M.votes).filter(v => v === i).length;
-    const text = worlds[MAPS[M.game][i]].title + ':' + count;
-    if (b.text !== text){ b.text = text; b.mesh.say(worlds[MAPS[M.game][i]].title, 'VOTES: ' + count); }
+    const text = w.title + ':' + count;
+    if (b.text !== text){ b.text = text; b.mesh.say(w.title, 'VOTES: ' + count); }
   });
   const left = Math.ceil(M.end - clock);
   const lines = voting ? [GAMES[M.game] + ' - VOTE FOR A MAP', `STARTS IN ${left}s   PLAYERS: ${net.others.size+1}/15`]
-    : M.phase === 'play' ? ['ROUND IN PROGRESS', 'YOU JOIN THE NEXT ONE'] : ['MONKII', lastResult || 'TAP A GAME MODE'];
+    : M.phase === 'play' ? ['ROUND IN PROGRESS', 'YOU JOIN THE NEXT ONE'] : ['MONKII', lastResult || 'WALK INTO A PORTAL'];
   if (voting && left <= 3 && left > 0 && left !== lastCount){ lastCount = left; sfx.count(); }
   if (boardText !== lines.join()){ boardText = lines.join(); board.say(...lines); }
+  drawLeaders();
 }
 function showScreen(){
   const g = screen.canvas.getContext('2d');
@@ -546,31 +577,7 @@ function showScreen(){
   screen.refresh();
 }
 
-// shop on the left wall
-const SX = -3.2;
-solid(lobby, SX,0.17,0.3, 0.7,0.34,2.0, 0x4a2a1c, 'wood');
-const shopSign = label(lobby, 1.8,0.7, -4.68,1.3,0.3, 640,256);
-shopSign.rotation.y = Math.PI/2;
-const shopTiles = [];
-[[HATS,'hats','hat',SX]].forEach(([list,ownedKey,key,x]) =>
-  list.forEach((item, i) => {
-    const price = item[item.length-1];
-    const b = button(x, 0.345, 0.3 + (i-(list.length-1)/2)*0.32, 0.3,0.28, Math.PI/2, [item[0]], () => {
-      if (!save.dev && !save[ownedKey].includes(i)){
-        if (save.coins < price){ sfx.error(); return shopMessage('NOT ENOUGH COINS'); }
-        save.coins -= price; save[ownedKey].push(i);
-      }
-      save[key] = i; persist(); sfx.coin(); shopMessage('LOOKING GOOD'); dressUp();
-    });
-    shopTiles.push(() => b.mesh.say(item[0],
-      save[key] === i ? 'WEARING' : save.dev || save[ownedKey].includes(i) ? 'OWNED' : price + ' COINS'));
-  }));
-function shopMessage(text='SHOP'){
-  shopSign.say(text, save.dev ? 'COINS: UNLIMITED' : 'COINS: ' + save.coins, 'PLAY GAMES TO EARN MORE');
-  shopTiles.forEach(f => f());
-}
 function earn(n){ n = Math.floor(n); if (n > 0 && !save.dev){ save.coins += n; persist(); } }
-shopMessage();
 
 // ---------- Details: lobby ----------
 for (const [r,y] of [[0.95,0.95],[0.7,1.55],[0.46,2.1]])          // tree ornaments and tinsel
@@ -619,7 +626,7 @@ piece(lobby, ring(0.19,0.045), 0xc4202c, L+3.4,1.27,-3.6).rotation.x = 1.57;
 piece(lobby, tube(0.13,0.13,0.22), 0x16161a, L+3.4,1.72,-3.6);
 piece(lobby, tube(0.21,0.21,0.02,16), 0x16161a, L+3.4,1.62,-3.6);
 for (const s of [-1,1]) piece(lobby, tube(0.018,0.018,0.55,5), 0x4b2f18, L+3.4+s*0.45,1.12,-3.6).rotation.z = s*-1.1;
-for (const [x,z,size] of [[-2.3,-3.6,0.45],[-3.6,-2,0.6],[-2.5,-2.5,0.3],[3.8,3.8,0.7]]){   // bows on gifts
+for (const [x,z,size] of [[-2.3,-3.6,0.45],[-3.6,-2,0.6],[-3.3,-0.9,0.3],[3.8,3.8,0.7]]){   // bows on gifts
   piece(lobby, cube(size*0.14,size*1.02,size*1.02), 0xf4f0e6, L+x,size/2,z);
   for (const s of [-1,1]) piece(lobby, ring(size*0.13,size*0.04,10), 0xf4f0e6, L+x+s*size*0.13, size+size*0.08, z);
 }
@@ -702,6 +709,7 @@ Object.assign(worlds, {
   furnace:{key:'furnace', title:'THE FURNACE', group:arena, sky:true, platforms:[], lava:true},
   cave:{key:'cave', title:'LAVA CAVE', group:lavaMap, sky:true, platforms:[], lava:true}
 });
+worlds.furnace.maxLava = worlds.cave.maxLava = 0.8;
 function walls(g, kind, color, size=9, h=5){
   for (const s of [-1,1]){
     solid(g, 0,h/2,s*size, size*2+0.6,h,0.6, color, kind);
@@ -805,7 +813,7 @@ function walls(g, kind, color, size=9, h=5){
   for (let x=-6;x<=6;x+=4) for (let z=-6;z<=6;z+=6){ piece(g, ball(0.2), 0xffffff, x,5,z, true); glow(g, 0x80a0ff, 2.5, x,5,z); }
 }
 
-// ---------- Lava platforms (used by both lava maps) ----------
+// ---------- Lava platforms (used by the lava maps) ----------
 function platform(w, x,z,size,top){
   const g = new THREE.Group(); g.position.set(x,0,z); w.group.add(g);
   textured(g, 'rock', 0,top-0.25,0, size,0.5,size);
@@ -825,6 +833,7 @@ platform(worlds.furnace, 0,0,2.2,1.0);
   .forEach(([x,z],i) => platform(worlds.furnace, x,z, 1.2, 1.0 + [0.1,0.3,0,0.4][i%4]));
 
 function movePlatforms(w, t, dt){       // same timer for everyone
+  if (w.sea) w.sea.position.y = w.level = Math.min(w.maxLava, Math.max(0, t-15)*0.012);   // the lava rises
   for (const p of w.platforms){
     const period = Math.max(8, 14 - Math.floor(t/30));
     const phase = (t + p.index*3.7) % period;
@@ -840,10 +849,134 @@ function movePlatforms(w, t, dt){       // same timer for everyone
 }
 for (const w of [worlds.furnace, worlds.cave]){
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
-  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; w.group.add(sea);
+  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; w.group.add(sea); w.sea = sea;
   for (let i=0;i<8;i++) glow(w.group, 0xff5a10, 3.5, Math.cos(i*0.8)*6, 0.15, Math.sin(i*0.8)*6);
 }
 for (const key of ['reactor','town','backrooms','tramp','furnace','cave','lobby']) bake(worlds[key].group);
+
+// ---------- Big Christmas maps: three places, laid out differently for each mode ----------
+for (const w of Object.values(worlds)) w.half ||= 9;
+worlds.furnace.half = 9; worlds.cave.half = 12;
+const flurries = [];
+function seeded(n){ return () => (n = (n*16807) % 2147483647) / 2147483647; }
+const BULBS = [0xff3030,0x50e060,0xffd040,0x40a0ff];
+function pine(g, x,z,size=1){
+  solid(g, x,0.4*size,z, 0.3*size,0.8*size,0.3*size, 0x4b2f18);
+  [[0.95,1,1.2],[0.72,0.9,1.75],[0.48,0.8,2.25]].forEach(([r,h,y]) => piece(g, cone(r*size,h*size,8), 0x14522a, x,y*size,z));
+  piece(g, cone(0.3*size,0.3*size,8), 0xf4f8fc, x,2.55*size,z);
+}
+function gift(g, x,z,size,color, base=0){
+  solid(g, x,base+size/2,z, size,size,size, color, 'house');
+  piece(g, cube(size*1.02,size*1.02,size*0.14), 0xf4f0e6, x,base+size/2,z);
+  piece(g, cube(size*0.14,size*1.02,size*1.02), 0xf4f0e6, x,base+size/2,z);
+}
+function cabin(g, x,z,color,wide,high,deep, roof){
+  solid(g, x,high/2,z, wide,high,deep, color, 'house');
+  solid(g, x,high+0.08,z, wide+0.3,0.16,deep+0.3, 0xf4f8fc, 'house');        // a snowy roof you can stand on
+  if (roof) piece(g, cube(0.3,0.6,0.3), 0x5a3a30, x+wide*0.3,high+0.4,z-deep*0.3);
+  for (const s of [-1,1]){
+    piece(g, cube(0.45,0.45,0.03), 0xffd87a, x+s*wide*0.27,high*0.55,z+deep/2+0.02, true);
+    piece(g, cube(0.45,0.45,0.03), 0xffd87a, x+s*wide*0.27,high*0.55,z-deep/2-0.02, true);
+  }
+  for (let i=0;i<8;i++) piece(g, ball(0.055), BULBS[i%4], x-wide/2+0.15+i*(wide-0.3)/7, high-0.04, z+deep/2+0.06, true);
+  solid(g, x+wide/2+0.45, high*0.22, z, 0.7,high*0.44,0.7, 0x6b4a2b, 'wood');     // step up to the roof
+}
+function lantern(g, x,z){
+  piece(g, tube(0.05,0.08,2.2,8), 0x1c1c20, x,1.1,z);
+  piece(g, ball(0.15), 0xffe2a0, x,2.3,z, true); glow(g, 0xffc060, 1.8, x,2.3,z);
+}
+// somewhere free: away from the middle and from where everybody starts
+function spot(rnd, half, used, room){
+  for (let tries=0;tries<200;tries++){
+    const x = (rnd()*2-1)*(half-2.4), z = (rnd()*2-1)*(half-2.4);
+    if (Math.hypot(x,z) < 3.6 || (Math.abs(x) < 4 && (Math.abs(z) > half*0.36))) continue;
+    if (Math.abs(x) < 7 && z > -6.5 && z < -2) continue;
+    if (used.some(([a,b,r]) => Math.hypot(x-a,z-b) < r+room)) continue;
+    used.push([x,z,room]); return [x,z];
+  }
+  return null;
+}
+function scatter(rnd, half, used, count, room, make){
+  for (let i=0;i<count;i++){ const at = spot(rnd, half, used, room); if (at) make(at[0], at[1], i); }
+}
+const BUILD = {
+  village(g, rnd, half, used){
+    pine(g, 0,0,1.5); piece(g, ball(0.2), 0xffe066, 0,4.0,0, true); glow(g, 0xffd060, 1.8, 0,4.0,0);
+    for (let i=0;i<40;i++){ const u = i/40, a = i*2.4, r = 1.5*(1-u)+0.2; piece(g, ball(0.08), BULBS[i%4], Math.cos(a)*r, 1.3+u*2.4, Math.sin(a)*r, true); }
+    scatter(rnd, half, used, 14, 2.3, (x,z,i) => cabin(g, x,z, [0x9a3b34,0x2f6b4a,0x3a5a8c,0xa8742c,0x6a3a6a][i%5], 2.2+rnd()*0.8, 1.2+(i%3)*0.35, 1.9, true));
+    scatter(rnd, half, used, 6, 1.3, (x,z) => {                 // market stalls
+      solid(g, x,0.45,z, 1.6,0.9,1, 0x8a5a34, 'wood');
+      for (let i=0;i<6;i++) piece(g, cube(0.3,0.08,1.15), i%2 ? 0xf4f0e6 : 0xb3202a, x-0.75+i*0.3,1.9,z);
+      for (const s of [-1,1]) piece(g, tube(0.04,0.04,1,6), 0x3a2416, x+s*0.75,1.35,z);
+    });
+  },
+  resort(g, rnd, half, used){
+    for (const s of [-1,1]){                                   // terraces climbing the mountain sides
+      [[0.6,4.6],[1.2,3.0],[1.8,1.4]].forEach(([h,deep]) => solid(g, s*(half-deep/2-0.3),h/2,0, deep,h,half*0.9, 0xdfe8f0, 'snow'));
+      for (let i=0;i<5;i++) used.push([s*(half-2), -half*0.45 + i*half*0.22, 2.8]);
+    }
+    piece(g, tube(3,3,0.02,28), 0x8fd4f0, 0,0.012,0);                        // frozen lake
+    for (const z of [-9,0,9]) for (const s of [-1,1]){         // ski lift
+      piece(g, tube(0.12,0.16,5,8), 0x44525a, s*7,2.5,z); piece(g, cube(1.2,0.12,0.12), 0x44525a, s*7,4.9,z);
+    }
+    for (const s of [-1,1]) piece(g, cube(0.03,0.03,19), 0x22262a, s*7,4.98,0);
+    scatter(rnd, half, used, 6, 2.2, (x,z,i) => cabin(g, x,z, [0x6b4a2b,0x7a3b2e][i%2], 2.4, 1.3+(i%2)*0.4, 2, true));
+    scatter(rnd, half, used, 22, 1.1, (x,z) => pine(g, x,z, 0.8+rnd()*0.5));
+    scatter(rnd, half, used, 10, 1, (x,z) => solid(g, x,0.3,z, 1.4,0.6,1.1, 0xdfe8f0, 'snow'));
+    scatter(rnd, half, used, 6, 0.6, (x,z,i) => { for (const s of [-1,1]) piece(g, cube(0.08,1.5,0.03), i%2 ? 0xc4202c : 0x2368c4, x+s*0.12,0.75,z).rotation.z = s*0.08; });
+  },
+  factory(g, rnd, half, used){
+    for (const s of [-1,1]){                                   // catwalks with block stairs
+      solid(g, s*9,1.7,0, 1.8,0.2,12, 0x8d979d, 'metal');
+      for (const z of [-5,0,5]) piece(g, tube(0.12,0.12,1.6,8), 0x55626a, s*9,0.8,z);
+      [[0.45,8],[0.9,7.2],[1.35,6.4]].forEach(([h,z]) => { solid(g, s*9,h/2,z, 1.4,h,0.8, 0x55626a, 'metal'); });
+      for (let z=-8;z<=8;z+=2) used.push([s*9,z,1.3]);
+    }
+    for (const x of [-4.5,4.5]){                               // conveyor belts carrying presents
+      solid(g, x,0.25,0, 1.2,0.5,9, 0x2a2c33, 'metal');
+      for (let z=-4;z<=4;z+=1.6) gift(g, x,z,0.45, BULBS[Math.floor(rnd()*4)], 0.5);
+      for (let z=-4;z<=4;z+=2) used.push([x,z,1.3]);
+    }
+    solid(g, 0,0.3,0, 2.6,0.6,2.6, 0x7a3ad0, 'pad');
+    for (let i=0;i<10;i++) piece(g, tube(0.14,0.14,0.62,8), i%2 ? 0xffffff : 0xd0202a, 0,0.9+i*0.3,0);
+    scatter(rnd, half, used, 18, 1.4, (x,z,i) => {             // towers of giant presents
+      const size = 0.8+rnd()*1.1, color = [0xb3202a,0x1f5fbf,0xd9a520,0x1d7a3a,0x7a3ad0][i%5];
+      gift(g, x,z,size,color);
+      if (i%3 === 0) gift(g, x,z,size*0.6, 0xc4202c, size);
+    });
+    for (let i=0;i<8;i++){                                     // gears on the walls
+      const s = i%2 ? 1 : -1, z = -12 + Math.floor(i/2)*8, y = 2.6 + (i%3)*0.4;
+      piece(g, ring(0.9,0.16,18), 0xe8b820, s*(half-0.45),y,z).rotation.y = 1.57;
+      for (let k=0;k<10;k++) piece(g, cube(0.2,0.26,0.26), 0xe8b820, s*(half-0.45), y+Math.sin(k*0.628)*1.08, z+Math.cos(k*0.628)*1.08);
+    }
+  }
+};
+function snowfall(g, half){
+  const f = snow.clone(); f.scale.set(half/4.5,1.4,half/4.5); g.add(f); flurries.push(f);
+}
+Object.keys(THEMES).forEach((theme, t) => ['survive','hunt','lava','tag'].forEach((mode, m) => {
+  const lava = mode === 'lava', half = lava ? 12 : 18;
+  const w = world(theme + '_' + mode, THEMES[theme], theme !== 'factory', {half, snows:theme !== 'factory', lava, maxLava:1.8});
+  const g = w.group, rnd = seeded(1000 + t*97 + m*13);
+  const wallColor = theme === 'factory' ? [0x6a2a2a, 'metal'] : [0xdfe8f0, 'snow'];
+  walls(g, wallColor[1], wallColor[0], half, 5);
+  for (let i=0;i<half*3;i++) for (const s of [-1,1]){
+    const u = -half + i*2/3 + 0.3;
+    piece(g, ball(0.09), BULBS[i%4], u, 4.3 - Math.abs(Math.sin(i*0.5))*0.3, s*(half-0.4), true);
+    piece(g, ball(0.09), BULBS[(i+2)%4], s*(half-0.4), 4.3 - Math.abs(Math.sin(i*0.5))*0.3, u, true);
+  }
+  for (const [x,z] of [[-half/2,-half/2],[half/2,-half/2],[-half/2,half/2],[half/2,half/2]]) lantern(g, x,z);
+  if (w.snows) snowfall(g, half);
+  if (!lava){
+    solid(g, 0,-0.5,0, half*2,1,half*2, theme === 'factory' ? 0x2c3438 : 0xdfe8f0, theme === 'factory' ? 'metal' : 'snow');
+    const used = [];
+    BUILD[theme](g, rnd, half, used);
+    if (mode === 'hunt') scatter(rnd, half, used, 14, 1.4, (x,z,i) => solid(g, x,0.9,z, i%2 ? 2.4 : 0.4, 1.8, i%2 ? 0.4 : 2.4, 0x6b4a2b, 'wood'));
+    if (mode === 'tag') scatter(rnd, half, used, 8, 1.6, (x,z) => {          // bouncy pads
+      solid(g, x,0.08,z, 1.8,0.16,1.8, 0x15151c, 'tramp'); piece(g, ring(1,0.08,24), 0xff4060, x,0.16,z).rotation.x = 1.57; });
+  }
+  w.lavaLayout = lava && rnd;
+}));
 
 // falling snow for the town
 const townSnow = snow.clone(); townSnow.scale.set(2.2,1,2.2); worlds.town.group.add(townSnow);
@@ -858,13 +991,20 @@ function part(group, geo, material, x,y,z, sx=1,sy=1,sz=1){
   const m = new THREE.Mesh(geo, material);
   m.position.set(x,y,z); m.scale.set(sx,sy,sz); group.add(m); return m;
 }
-const furColor = look => look.monster ? 0x3a1530 : rgbColor(look.rgb);
+const furColor = look => look.monster === 'titan' ? 0x170b12 : look.monster ? 0x3a1530 : rgbColor(look.rgb);
 const furMat = color => cached('f'+color, () => new THREE.MeshLambertMaterial({color, map:paint('fur')}));
+const SHIRTS = {redtee:0xc4202c, stripes:0x2368c4, hoodie:0x3a3f55, knit:0x1d6a38, coat:0xb3101c};
+const GLOVES = {boxing:0xd01828, black:0x1b1b20, mittens:0x1d8a44, golden:0xe8b830};
 // Chunky gorilla hands. Yours have jointed fingers; other players' are one solid piece.
 function makeApeHand(side, look, jointed){   // a round paw with three stubby toes
-  const hand = new THREE.Group(), hair = furMat(furColor(look)), pad = mat(FACE);
+  const glove = GLOVES[look.wear?.gloves];
+  const hand = new THREE.Group(), hair = glove ? mat(glove) : furMat(furColor(look)), pad = mat(glove || FACE);
   part(hand, ball(0.074), hair, 0,0.004,0, 1.1,0.78,1.08);
   part(hand, ball(0.04), pad, 0,-0.045,0.012, 1.15,0.45,1);
+  if (glove){
+    part(hand, ring(0.06,0.018,14), mat(look.wear.gloves === 'mittens' ? 0xf4f0e6 : 0x101014), 0,0,0.07);
+    if (look.wear.gloves === 'boxing') part(hand, ball(0.088), hair, 0,0.01,-0.045, 1.1,0.95,1.1);
+  }
   const fingers = [];
   function toe(x,z,turn,size){
     const root = new THREE.Group(); root.position.set(x,-0.004,z); root.rotation.y = turn;
@@ -885,67 +1025,127 @@ function makeApeHand(side, look, jointed){   // a round paw with three stubby to
     f.bend.rotation.x = -c*0.9; f.tip.rotation.x = -c*0.9;
   });
   hand.userData.curl(0,0);
-  return bake(hand);
+  bake(hand);
+  if (side > 0 && look.wear?.held) hand.add(makeHeld(look.wear.held));
+  return hand;
 }
-function makeHat(kind){
+function makeHeld(id){                        // things to carry in your right paw
+  const h = new THREE.Group(); h.position.set(0,0.06,-0.06);
+  const add = (geo, color, x,y,z, lit) => part(h, geo, lit ? glowMat(color) : mat(color), x,y,z);
+  if (id === 'banana') add(new THREE.TorusGeometry(0.09,0.028,8,16,2.4), 0xffd420, 0,0,0).rotation.z = 0.35;
+  if (id === 'cane'){
+    for (let i=0;i<7;i++) add(tube(0.018,0.018,0.045,8), i%2 ? 0xffffff : 0xd0202a, 0,i*0.045,0);
+    add(new THREE.TorusGeometry(0.045,0.018,8,14,3.14), 0xd0202a, 0.045,0.29,0);
+  }
+  if (id === 'present'){ add(cube(0.13,0.13,0.13), 0x1f5fbf, 0,0.05,0); add(cube(0.135,0.135,0.02), 0xf4f0e6, 0,0.05,0); add(cube(0.02,0.135,0.135), 0xf4f0e6, 0,0.05,0); }
+  if (id === 'snowball') add(ball(0.065), 0xf6f8fb, 0,0.03,0);
+  if (id === 'lantern'){ add(cube(0.09,0.02,0.09), 0x1c1c20, 0,0.11,0); add(cube(0.09,0.02,0.09), 0x1c1c20, 0,-0.01,0); add(ball(0.045), 0xffc050, 0,0.05,0, true); add(ring(0.03,0.006,12), 0x1c1c20, 0,0.14,0); }
+  if (id === 'hammer'){ add(tube(0.018,0.018,0.28,8), 0xf0c030, 0,0.09,0); add(tube(0.07,0.07,0.2,14), 0xd01828, 0,0.26,0).rotation.z = 1.57; }
+  return bake(h);
+}
+function makeHat(id){
   const h = new THREE.Group();
-  if (kind === 1){
+  if (id === 'santa'){
     part(h, ring(0.115,0.028), mat(0xf4f0e6), 0,0.135,0).rotation.x = 1.57;
     part(h, cone(0.115,0.24,16), mat(0xc4202c), 0.02,0.26,0.01).rotation.z = -0.3;
     part(h, ball(0.04), mat(0xf4f0e6), 0.06,0.38,0.01);
-  } else if (kind === 2){
+  } else if (id === 'tophat'){
     part(h, tube(0.17,0.17,0.018,20), mat(0x17161a), 0,0.15,0);
     part(h, tube(0.1,0.11,0.18,20), mat(0x17161a), 0,0.25,0);
     part(h, tube(0.113,0.114,0.04,20), mat(0x9a1c28), 0,0.18,0);
-  } else if (kind === 3){
+  } else if (id === 'horns'){
     for (const s of [-1,1]) part(h, cone(0.04,0.17,8), mat(0xe8dcc0), s*0.11,0.19,0).rotation.z = -s*0.55;
-  } else if (kind === 4){
+  } else if (id === 'crown'){
     part(h, tube(0.11,0.1,0.06,20), glowMat(0xf0c030), 0,0.175,0);
     for (let i=0;i<7;i++) part(h, cone(0.022,0.08,6), glowMat(0xf0c030), Math.cos(i*0.9)*0.098,0.235,Math.sin(i*0.9)*0.098);
+  } else if (id === 'antlers'){
+    for (const s of [-1,1]){
+      part(h, tube(0.014,0.022,0.2,6), mat(0x8a5a34), s*0.12,0.23,0).rotation.z = -s*0.5;
+      part(h, tube(0.01,0.014,0.1,6), mat(0x8a5a34), s*0.19,0.25,0).rotation.z = -s*1.3;
+      part(h, tube(0.01,0.014,0.09,6), mat(0x8a5a34), s*0.13,0.31,0).rotation.z = s*0.35;
+    }
+  } else if (id === 'snowbuddy'){             // a tiny snowman riding on your head
+    part(h, ball(0.075), mat(0xf6f8fb), 0,0.2,0); part(h, ball(0.05), mat(0xf6f8fb), 0,0.3,0);
+    part(h, ring(0.045,0.012,14), mat(0xc4202c), 0,0.265,0).rotation.x = 1.57;
+    for (const s of [-1,1]) part(h, ball(0.008), glowMat(0x111111), s*0.018,0.31,-0.047);
+    part(h, tube(0.03,0.03,0.04,12), mat(0x17161a), 0,0.36,0);
   }
   return bake(h);
 }
-function makeApeHead(look){                  // faces -z: googly eyes, simple mouth, no nose
-  const head = new THREE.Group(), hair = furMat(furColor(look)), evil = !!look.monster;
-  part(head, ball(0.158), hair, 0,0.005,0.012, 1.04,1,0.98);
-  part(head, ball(0.118), mat(evil ? 0x8a5a78 : FACE), 0,-0.022,-0.062, 1.12,0.96,0.72);
+function makeGlasses(id){
+  const g = new THREE.Group(), z = -0.192, y = 0.042;
+  const color = {round:0xe8b830, shades:0x101014, star:0xff3070, goggles:0x40d0ff}[id];
   for (const s of [-1,1]){
-    const big = evil ? 1.3 : 1;
-    part(head, ball(0.05*big), glowMat(evil ? 0xffe86a : 0xffffff), s*0.056,0.042,-0.128, 1,1,0.72);
-    part(head, ball(0.021*big), glowMat(evil ? 0xc00000 : 0x0a0806), s*(0.056 - (evil ? 0.012 : -0.004)),0.042 + s*0.009,-0.128-0.036*big, 1,1,0.5);
+    const x = s*0.058;
+    if (id === 'shades') part(g, cube(0.098,0.052,0.012), glowMat(0x101014), x,y,z);
+    else {
+      part(g, ring(0.05,id === 'goggles' ? 0.012 : 0.006,18), glowMat(color), x,y,z);
+      if (id === 'star') for (let i=0;i<5;i++){ const a = i*1.2566;
+        part(g, cone(0.016,0.045,4), glowMat(color), x + Math.sin(a)*0.066, y + Math.cos(a)*0.066, z).rotation.z = -a; }
+    }
+    part(g, cube(0.008,0.008,0.17), glowMat(color), s*0.113,y,z+0.085);
+  }
+  part(g, cube(0.03,0.008,0.008), glowMat(color), 0,y+0.012,z);
+  if (id === 'goggles') part(g, ring(0.163,0.014,24), mat(0xc4202c), 0,y,0.005).rotation.x = 1.57;
+  return bake(g);
+}
+function makeApeHead(look){                  // faces -z: googly eyes, simple mouth, no nose
+  const head = new THREE.Group(), hair = furMat(furColor(look)), evil = !!look.monster, titan = look.monster === 'titan';
+  part(head, ball(0.158), hair, 0,0.005,0.012, 1.04,1,0.98);
+  part(head, ball(0.118), mat(titan ? 0x5a2430 : evil ? 0x8a5a78 : FACE), 0,-0.022,-0.062, 1.12,0.96,0.72);
+  for (const s of [-1,1]){
+    const big = titan ? 1.45 : evil ? 1.3 : 1;
+    part(head, ball(0.05*big), glowMat(titan ? 0xff4020 : evil ? 0xffe86a : 0xffffff), s*0.056,0.042,-0.128, 1,1,0.72);
+    part(head, ball(0.021*big), glowMat(titan ? 0x140000 : evil ? 0xc00000 : 0x0a0806), s*(0.056 - (evil ? 0.012 : -0.004)),0.042 + s*0.009,-0.128-0.036*big, 1,1,0.5);
     part(head, ball(0.042), hair, s*0.158,0.03,0.012, 0.6,1,1);
     if (evil){
       part(head, capsule(0.016,0.09), mat(0x160812), s*0.062,0.108,-0.15).rotation.z = 1.57 + s*0.45;
       part(head, cone(0.045,0.17,6), furMat(0x160812), s*0.11,0.185,0).rotation.z = -s*0.55;
     }
+    if (titan){
+      part(head, cone(0.035,0.26,6), mat(0xd8ccb0), s*0.17,0.17,0.02).rotation.z = -s*0.8;
+      part(head, cone(0.022,0.1,6), glowMat(0xf4ecd0), s*0.07,-0.07,-0.165);        // tusks
+    }
   }
   if (evil){
-    part(head, ball(0.062), glowMat(0x14000a), 0,-0.068,-0.122, 1.35,0.62,0.45);
+    const wide = titan ? 1.35 : 1;
+    part(head, ball(0.062), glowMat(0x14000a), 0,-0.068,-0.122, 1.35*wide,0.62*wide,0.45);
     for (let i=0;i<5;i++){
-      part(head, cone(0.014,0.04,4), glowMat(0xf4ecd0), -0.056+i*0.028,-0.047,-0.152).rotation.x = 3.14;
-      if (i<4) part(head, cone(0.012,0.032,4), glowMat(0xf4ecd0), -0.042+i*0.028,-0.092,-0.148);
+      part(head, cone(0.014,0.04*wide,4), glowMat(0xf4ecd0), -0.056+i*0.028,-0.047,-0.155).rotation.x = 3.14;
+      if (i<4) part(head, cone(0.012,0.032*wide,4), glowMat(0xf4ecd0), -0.042+i*0.028,-0.092*wide,-0.151);
     }
   } else {
     part(head, new THREE.TorusGeometry(0.046,0.007,8,16,2.4), glowMat(0x3a150e), 0,-0.042,-0.147).rotation.z = 3.14 + 0.37;
   }
-  for (let i=0;i<3;i++) part(head, cone(0.028,0.085,6), hair, (i-1)*0.038,0.168,0).rotation.z = -(i-1)*0.4;   // tuft
+  for (let i=0;i<(titan ? 5 : 3);i++) part(head, cone(0.028,titan ? 0.15 : 0.085,6), hair, (i-(titan ? 2 : 1))*0.038,0.168,0).rotation.z = -(i-(titan ? 2 : 1))*0.4;   // tuft
   bake(head);
-  if (look.hat && !evil) head.add(makeHat(look.hat));
+  if (!evil && look.wear?.hat) head.add(makeHat(look.wear.hat));
+  if (!evil && look.wear?.glasses) head.add(makeGlasses(look.wear.glasses));
   return head;
 }
 function makeTorso(look){
-  const t = new THREE.Group(), hair = furMat(furColor(look));
-  part(t, ball(0.19), hair, 0,-0.26,0.08, 1.18,0.98,0.86);
-  part(t, ball(0.14), hair, 0,-0.41,0.08, 1.05,1,0.88);
+  const t = new THREE.Group(), hair = furMat(furColor(look)), shirt = !look.monster && look.wear?.shirt;
+  const cloth = shirt ? mat(SHIRTS[shirt]) : hair, white = mat(0xf4f0e6);
+  part(t, ball(0.19), cloth, 0,-0.26,0.08, 1.18,0.98,0.86);
+  part(t, ball(0.14), cloth, 0,-0.41,0.08, 1.05,1,0.88);
   part(t, ball(0.11), hair, 0,-0.14,0.05);                        // neck
-  for (const s of [-1,1]) part(t, ball(0.09), hair, s*0.17,-0.22,0.07);
-  part(t, ball(0.135), mat(look.monster ? 0x8a5a78 : FACE), 0,-0.31,-0.045, 1.1,1,0.3);
+  for (const s of [-1,1]) part(t, ball(0.09), cloth, s*0.17,-0.22,0.07);
+  if (!shirt) part(t, ball(0.135), mat(look.monster ? 0x8a5a78 : FACE), 0,-0.31,-0.045, 1.1,1,0.3);
+  const band = (y,r,material,thick=0.012) => { const m = part(t, ring(r,thick,28), material, 0,y,0.08, 1,0.74,1); m.rotation.x = 1.57; return m; };
+  if (shirt === 'redtee') part(t, ball(0.045), white, 0,-0.27,-0.085, 1,1,0.3);
+  if (shirt === 'stripes') [[-0.2,0.19],[-0.28,0.228],[-0.37,0.19]].forEach(([y,r]) => band(y,r,white,0.018));
+  if (shirt === 'hoodie'){ part(t, ball(0.13), cloth, 0,-0.15,0.19, 1.1,0.8,0.8); for (const s of [-1,1]) part(t, tube(0.008,0.008,0.12,6), white, s*0.035,-0.24,-0.09); }
+  if (shirt === 'knit'){ band(-0.25,0.228,white); band(-0.34,0.21,mat(0xc4202c),0.02); for (let i=0;i<5;i++) part(t, cone(0.02,0.045,4), white, (i-2)*0.06,-0.29,-0.085); }
+  if (shirt === 'coat'){ band(-0.45,0.15,white,0.03); band(-0.36,0.2,mat(0x101014),0.022); part(t, cube(0.06,0.05,0.02), glowMat(0xf0c030), 0,-0.36,-0.078);
+    for (const y of [-0.2,-0.27]) part(t, ball(0.018), white, 0,y,-0.09); }
+  if (look.monster === 'titan') for (let i=0;i<4;i++) part(t, cone(0.04,0.17,6), mat(0xd8ccb0), 0,-0.14-i*0.09,0.26).rotation.x = 1.2;
   return bake(t);
 }
 function makeArm(look){
-  const hair = furMat(furColor(look));
-  const upper = new THREE.Mesh(tube(0.058,0.07,1,12), hair), fore = new THREE.Mesh(tube(0.072,0.056,1,12), hair),
-        elbow = new THREE.Mesh(ball(0.062), hair);
+  const hair = furMat(furColor(look)), sleeve = SHIRTS[look.wear?.shirt] ? mat(SHIRTS[look.wear.shirt]) : hair;
+  const k = look.monster === 'titan' ? 1.75 : 1;
+  const upper = new THREE.Mesh(tube(0.058*k,0.07*k,1,12), sleeve), fore = new THREE.Mesh(tube(0.072*k,0.056*k,1,12), hair),
+        elbow = new THREE.Mesh(ball(0.062*k), hair);
   return [upper, fore, elbow];
 }
 function stretch(mesh, from, to){
@@ -967,42 +1167,52 @@ function placeArm([upper, fore, elbow], head, yaw, side, hand){
   const mid = shoulder.clone().addScaledVector(span, 0.5).addScaledVector(out, bend);
   stretch(upper, shoulder, mid); stretch(fore, mid, hand); elbow.position.copy(mid);
 }
-function makeTag(name, dev){
+function makeTag(name, dev, lv){
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d');
   g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000';
   const line = (text, y, size, color) => { g.font = `bold ${size}px sans-serif`; g.strokeText(text,128,y); g.fillStyle = color; g.fillText(text,128,y); };
-  if (dev) line('OWNER', 50, 40, '#c060ff');
-  line(name, 104, 42, '#ffffff');
+  if (dev) line('OWNER', 46, 40, '#c060ff');
+  line(name, 90, 40, '#ffffff');
+  if (lv) line(dev ? 'LEVEL MAX' : 'LEVEL ' + lv, 122, 26, '#ffd060');
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthWrite:false, fog:false}));
   s.scale.set(0.5,0.25,1); return s;
 }
-function makeBody(look, name, dev, jointed=false){
-  return {head: look.monster ? monsterFace() : makeApeHead(look), torso:makeTorso(look),
+function makeBody(look, name, dev, jointed=false, lv=0){
+  const b = {head: look.monster ? monsterFace(look) : makeApeHead(look), torso:makeTorso(look),
           arms:[makeArm(look), makeArm(look)], hands:[makeApeHand(-1,look,jointed), makeApeHand(1,look,jointed)],
-          tag:makeTag(name, dev)};
+          tag:makeTag(name, dev, lv), orbs:[0,1].map(() => { const o = new THREE.Mesh(ball(1), glowMat(0xffa020)); o.scale.set(0.001,0.001,0.001); return o; })};
+  if (look.monster === 'titan'){ b.torso.scale.set(1.45,1.45,1.45); b.hands.forEach(h => h.scale.set(1.8,1.8,1.8)); }
+  return b;
 }
-function monsterFace(){                      // a bigger, angrier gorilla head with an aura
-  const g = new THREE.Group(), face = makeApeHead({rgb:[0,0,0], hat:0, monster:true});
-  face.scale.set(1.5,1.5,1.5); g.add(face); glow(g, 0xa020c0, 0.9, 0,0,0.1); return g;
+function monsterFace(look){                  // a bigger, angrier gorilla head with an aura
+  const titan = look.monster === 'titan', k = titan ? 2 : 1.5;
+  const g = new THREE.Group(), face = makeApeHead(look);
+  face.scale.set(k,k,k); g.add(face); glow(g, titan ? 0xff2010 : 0xa020c0, titan ? 1.5 : 0.9, 0,0,0.1); return g;
 }
-const bodyParts = b => [b.head, b.torso, b.tag, ...b.arms.flat(), ...b.hands];
+const bodyParts = b => [b.head, b.torso, b.tag, ...b.arms.flat(), ...b.hands, ...b.orbs];
 
 let me = null, meMonster = false;
-const myLook = () => ({rgb:save.rgb, hat:save.hat, monster:meMonster});
+const myLook = () => ({rgb:save.rgb, wear:save.wear, monster:meMonster});
 function dressUp(){
   if (me) scene.remove(...bodyParts(me));
-  me = makeBody(myLook(), save.name, save.dev, true);
+  me = makeBody(myLook(), save.name, save.dev, true, level());
   scene.add(...bodyParts(me));
   me.head.visible = me.tag.visible = false;    // only the mirror shows these to you
 }
-const drawMirror = mirror.onBeforeRender;
-mirror.onBeforeRender = function(...args){
-  me.head.visible = me.tag.visible = true;
-  drawMirror.apply(this, args);
-  me.head.visible = me.tag.visible = false;
-};
+function showSelfIn(glass){
+  const draw = glass.onBeforeRender;
+  glass.onBeforeRender = function(...args){
+    me.head.visible = me.tag.visible = true;
+    const shown = buttons.filter(b => b.mesh.visible);      // flat keys are not worth drawing twice
+    shown.forEach(b => b.mesh.visible = false);
+    draw.apply(this, args);
+    shown.forEach(b => b.mesh.visible = true);
+    me.head.visible = me.tag.visible = false;
+  };
+}
+showSelfIn(mirror);
 
 // ---------- Hands ----------
 const hands = [0,1].map(i => {
@@ -1030,6 +1240,8 @@ const headWorld = () => camera.position.clone().add(rig.position);
 
 function closestHit(p, radius){
   for (const box of active){
+    if (p.x < box.min.x-radius || p.x > box.max.x+radius || p.z < box.min.z-radius || p.z > box.max.z+radius ||
+        p.y < box.min.y-radius || p.y > box.max.y+radius) continue;       // cheap skip for big maps
     const c = box.clampPoint(p, V());
     const off = p.clone().sub(c);
     const d = off.length();
@@ -1050,7 +1262,7 @@ function closestHit(p, radius){
 // Where the virtual hand wants to be: arms stretched out from the shoulders
 function reach(h){
   const shoulder = camera.position.clone(); shoulder.y -= 0.2;
-  return h.grip.position.clone().sub(shoulder).multiplyScalar(ARM_LENGTH).add(shoulder).add(rig.position);
+  return h.grip.position.clone().sub(shoulder).multiplyScalar(ARM_LENGTH * (meMonster === 'titan' ? 1.2 : 1)).add(shoulder).add(rig.position);
 }
 
 function sweep(h, target){          // move a free hand, stopping at the first surface
@@ -1103,6 +1315,7 @@ function movePlayer(dt){
       pull.addScaledVector(h.pos.clone().sub(reach(h)), w); weight += w;
     }
   }
+  if (clock < stunUntil){ weight = 0; history.length = 0; wasPlanted = false; hands.forEach(h => h.planted = false); }
   if (weight){
     velocity.lerp(pull.divideScalar(weight*dt).clampLength(0, 7.5), 1 - Math.exp(-70*dt));
     history.push(velocity.clone());
@@ -1140,11 +1353,11 @@ function movePlayer(dt){
 
 // ---------- Monster ----------
 function makeMonsterHead(){                   // faces +z
-  const g = new THREE.Group(), face = makeApeHead({rgb:[0,0,0], hat:0, monster:true});
+  const g = new THREE.Group(), face = makeApeHead({rgb:[0,0,0], monster:'basic'});
   face.scale.set(1.9,1.9,1.9); face.rotation.y = Math.PI; g.add(face); return g;
 }
 function makeMonster(){
-  const body = new THREE.Group(), look = {rgb:[0,0,0], hat:0, monster:true}, big = 2.3;
+  const body = new THREE.Group(), look = {rgb:[0,0,0], monster:'basic'}, big = 2.3;
   const trunk = makeTorso(look); trunk.scale.set(big,big,big); trunk.position.y = 1.7; trunk.rotation.y = Math.PI; body.add(trunk);
   const head = makeMonsterHead(); head.position.set(0,1.72,0.2); body.add(head);
   const hair = furMat(furColor(look));
@@ -1219,7 +1432,7 @@ function animateBots(now){
 
 // little runaway apes for solo games
 const prey = [0,1,2,3].map(i => {
-  const look = {rgb:[[9,2,2],[2,4,9],[2,8,3],[9,7,1]][i], hat:0}, g = new THREE.Group();
+  const look = {rgb:[[9,2,2],[2,4,9],[2,8,3],[9,7,1]][i]}, g = new THREE.Group();
   const head = makeApeHead(look); head.position.y = 0.7; g.add(head);
   const torso = makeTorso(look); torso.position.y = 0.7; g.add(torso);
   for (const s of [-1,1]){
@@ -1228,14 +1441,19 @@ const prey = [0,1,2,3].map(i => {
   }
   const mark = piece(g, ball(0.07), 0xff2010, 0,1.15,0, true);
   g.rotation.order = 'YXZ'; scene.add(g);
-  return {g, mark, alive:false, turned:false, turn:0, next:0, home:0, hop:0};
+  return {g, mark, color:rgbColor(look.rgb), kb:V(), hp:2, stun:0, alive:false, turned:false, turn:0, next:0, home:0, hop:0};
 });
 function setTurned(p, yes){ p.turned = yes; p.mark.visible = yes; }
 function drivePrey(now, dt, player){
-  const w = worlds[M.map];
+  const w = worlds[M.map], edge = w.half - 0.7;
   for (const p of prey){
     if (!p.alive) continue;
     const at = p.g.position;
+    if (now < p.stun){                        // knocked back and seeing stars
+      at.x = THREE.MathUtils.clamp(at.x + p.kb.x*dt, -edge, edge); at.z = THREE.MathUtils.clamp(at.z + p.kb.z*dt, -edge, edge);
+      p.kb.multiplyScalar(Math.exp(-4*dt)); p.g.rotation.y += 14*dt;
+      continue;
+    }
     if (w.lava){                              // hop from platform to platform
       const to = w.platforms[p.home];
       if (now > p.next){ p.next = now + 2 + Math.random()*2; p.home = 1 + Math.floor(Math.random()*(w.platforms.length-1)); }
@@ -1255,11 +1473,11 @@ function drivePrey(now, dt, player){
     const away = chase ? from.clone().sub(at).setY(0) : at.clone().sub(from).setY(0);
     const dist = away.length();
     let angle = chase || dist < 6 ? Math.atan2(away.x, away.z) : p.turn;
-    if (!chase && (Math.abs(at.x) > 7.5 || Math.abs(at.z) > 7.5)) angle = Math.atan2(-at.x, -at.z) + 0.9;
+    if (!chase && (Math.abs(at.x) > edge-0.8 || Math.abs(at.z) > edge-0.8)) angle = Math.atan2(-at.x, -at.z) + 0.9;
     if (now > p.next){ p.turn = Math.random()*6.28; p.next = now + 1 + Math.random()*2; }
     const speed = chase ? 1.6 : dist < 6 ? 2.0 : 0.8;
-    at.x = THREE.MathUtils.clamp(at.x + Math.sin(angle)*speed*dt, -8.3, 8.3);
-    at.z = THREE.MathUtils.clamp(at.z + Math.cos(angle)*speed*dt, -8.3, 8.3);
+    at.x = THREE.MathUtils.clamp(at.x + Math.sin(angle)*speed*dt, -edge, edge);
+    at.z = THREE.MathUtils.clamp(at.z + Math.cos(angle)*speed*dt, -edge, edge);
     let floor = 0;
     for (const box of w.group.userData.solids){
       if (box.max.y < 0.2) continue;
@@ -1299,28 +1517,34 @@ function applyState(id, s){
   if (!o){ net.others.set(id, o = {body:null, look:'', pos:V(), hands:[V(),V()], place:'lobby'}); sfx.join(); showScreen(); }
   o.state = s; o.place = worlds[s.m] ? s.m : 'lobby';
   o.pos.set(...s.h); o.hands[0].set(...s.a); o.hands[1].set(...s.b);
-  const look = {rgb: num(s.c) ? s.c.map(v => Math.max(0,Math.min(9,v|0))) : [5,3,1], hat: HATS[s.t] ? s.t : 0, monster: M.phase === 'play' && M.mon.includes(id)};
+  const look = {rgb: num(s.c) ? s.c.map(v => Math.max(0,Math.min(9,v|0))) : [5,3,1], wear: cleanWear(s.w),
+                monster: M.phase === 'play' && M.mon.includes(id) && (s.mk === 'titan' ? 'titan' : 'basic')};
+  o.level = Math.max(1, Math.min(99, s.lv|0));
   if (s.o && o.proof !== String(s.o)){ o.proof = String(s.o); checkOwner(id, s.o).then(ok => { o.owner = ok; }); }
   const name = cleanName(s.n) || 'APE';
-  const key = [look.rgb, look.hat, look.monster, name, !!o.owner].join();
+  o.name = name;
+  const key = [look.rgb, SLOTS.map(k => look.wear[k]), look.monster, name, !!o.owner, o.level].join();
   if (o.look !== key){
     dropBody(o); o.look = key;
-    o.body = makeBody(look, name, !!o.owner);
+    o.body = makeBody(look, name, !!o.owner, false, o.level);
     scene.add(...bodyParts(o.body));
   }
   const b = o.body;
   b.head.position.copy(o.pos); b.head.rotation.y = s.y;
   b.torso.position.copy(o.pos); b.torso.rotation.y = s.y;
-  b.tag.position.copy(o.pos); b.tag.position.y += look.monster ? 0.45 : 0.36;
+  b.tag.position.copy(o.pos); b.tag.position.y += look.monster === 'titan' ? 0.65 : look.monster ? 0.45 : 0.36;
   o.hands.forEach((p,i) => {
     b.hands[i].position.copy(p); b.hands[i].rotation.y = s.y;
     placeArm(b.arms[i], o.pos, s.y, i ? 1 : -1, p);
+    const charge = Math.max(0, Math.min(1, +s.q?.[i] || 0)), size = charge ? 0.04 + charge*0.1 : 0.001;
+    b.orbs[i].position.copy(p); b.orbs[i].scale.set(size,size,size);
   });
 }
 function myState(){
   const h = headWorld(), pair = [...hands].sort((a,b) => a.side - b.side);
   return {h:[h.x,h.y,h.z], y:me.torso.rotation.y, a:[pair[0].pos.x,pair[0].pos.y,pair[0].pos.z],
-          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:place, c:save.rgb, t:save.hat, n:save.name, o:net.proof};
+          b:[pair[1].pos.x,pair[1].pos.y,pair[1].pos.z], m:place, c:save.rgb, w:save.wear, mk:myMonster(), lv:level(),
+          q:pair.map(h => h.charge || 0), n:save.name, o:net.proof};
 }
 function worldMessage(){
   const players = [[myId(), myState()]];
@@ -1355,6 +1579,7 @@ function leaveRoom(){
   net.turn++;
   net.peer?.destroy();
   Object.assign(net, {peer:null, host:false, links:[], room:'', isPublic:false});
+  lastHit = 0;
   for (const id of [...net.others.keys()]) removeOther(id);
   resetMatch();
 }
@@ -1406,30 +1631,44 @@ function findPublic(wanted, number=1){
 }
 
 // ---------- The match, decided by the host ----------
-const M = {phase:'idle', game:null, type:'', map:null, end:0, t0:0, n:0, roster:[], out:[], mon:[], it:null, votes:{}};
+const M = {phase:'idle', game:null, type:'', map:null, end:0, t0:0, n:0, roster:[], out:[], mon:[], it:null, votes:{}, opts:[], hits:[], hp:{}};
+let hitCount = 0;
+const punchWait = new Map();
 let immuneUntil = 0;
-function resetMatch(){ Object.assign(M, {phase:'idle', game:null, map:null, roster:[], out:[], mon:[], it:null, votes:{}}); }
+function resetMatch(){ Object.assign(M, {phase:'idle', game:null, map:null, roster:[], out:[], mon:[], it:null, votes:{}, opts:[], hits:[], hp:{}}); }
 
-function openVote(seconds){ M.phase = 'vote'; M.end = clock + seconds; M.votes = {}; }
+function openVote(seconds){                   // three maps to choose from
+  M.phase = 'vote'; M.end = clock + seconds; M.votes = {};
+  M.opts = [...MAPS[M.game]].sort(() => Math.random() - 0.5).slice(0,3);
+}
 function handle(msg, from){
   if (msg.t === 'queue' && M.phase === 'idle' && GAMES[msg.game]){
-    M.game = msg.game; M.type = String(msg.type); openVote(12);
+    M.game = msg.game; M.type = msg.game === 'tag' ? 'tag' : String(msg.type); openVote(12);
   }
-  if (msg.t === 'vote' && M.phase === 'vote') M.votes[from] = msg.v ? 1 : 0;
+  if (msg.t === 'vote' && M.phase === 'vote' && [0,1,2].includes(msg.v)) M.votes[from] = msg.v;
   if (M.phase !== 'play') return;
   if (msg.t === 'out' && !M.out.includes(from)) M.out.push(from);
-  if (msg.t === 'turned' && !M.mon.includes(from)) M.mon.push(from);
+  if (msg.t === 'punch' && M.game === 'hunt' && M.mon.includes(from) && M.roster.includes(msg.v) && !M.mon.includes(msg.v)
+      && !M.out.includes(msg.v) && clock - M.t0 > 3 && clock > (punchWait.get(from + msg.v) || 0)){
+    punchWait.set(from + msg.v, clock + 0.8);              // the host counts the damage
+    const left = (M.hp[msg.v] ?? 2) - (msg.d === 2 ? 2 : 1);
+    M.hp[msg.v] = left > 0 ? left : 2;
+    const side = n => Math.max(-1, Math.min(1, +n || 0));
+    M.hits = [...M.hits.slice(-9), {id:++hitCount, v:msg.v, k:left <= 0, titan:!!msg.titan, dx:side(msg.dx), dz:side(msg.dz)}];
+    if (left <= 0) (M.type === 'infect' ? M.mon : M.out).push(msg.v);
+  }
   if (msg.t === 'tagged' && M.it === msg.by && clock > immuneUntil){ M.it = from; immuneUntil = clock + 3; }
 }
 function startRound(){
   const roster = [myId(), ...net.others.keys()];
-  const votes = Object.values(M.votes), ones = votes.filter(v => v).length, zeros = votes.length - ones;
-  M.map = MAPS[M.game][ones > zeros ? 1 : zeros > ones ? 0 : Math.random() < 0.5 ? 0 : 1];
+  const tally = M.opts.map((key,i) => Object.values(M.votes).filter(v => v === i).length + Math.random()*0.5);
+  M.map = M.opts[tally.indexOf(Math.max(...tally))];
+  M.hits = []; M.hp = {}; punchWait.clear();
   const shuffled = [...roster].sort(() => Math.random() - 0.5);
   M.roster = roster; M.out = []; M.mon = []; M.it = null; M.n++;
   M.solo = roster.length === 1;
   if (M.game === 'hunt') M.mon = M.solo ? [...roster] : shuffled.slice(0, M.type === 'two' && roster.length > 2 ? 2 : 1);
-  if (M.game === 'lava' && M.type === 'tag') M.it = shuffled[0];
+  if (M.type === 'tag') M.it = shuffled[0];
   M.phase = 'play'; M.t0 = clock + 2; M.end = M.t0 + (M.game === 'hunt' || M.type === 'tag' ? 120 : 180);
   immuneUntil = M.t0 + 4;
   setUpRound();
@@ -1497,33 +1736,40 @@ function teleport(x, y, z){
 function setPlace(key){
   place = key; active = worlds[key].group.userData.solids;
   for (const [k,w] of Object.entries(worlds)) w.group.visible = k === key;
-  scene.fog.far = key === 'town' || key === 'tramp' ? 34 : 22;
+  scene.fog.far = worlds[key].half > 9 ? 40 : key === 'town' || key === 'tramp' ? 34 : 22;
 }
 function setMonster(yes){ if (meMonster !== yes){ meMonster = yes; dressUp(); } }
 function enterLobby(){
   leaveAt = 0; lightUntil = 0;
   endScare(); setPlace('lobby'); setMonster(false);
   teleport(0, 0, 0.6);
-  showScreen(); shopMessage();
+  portalWait = clock + 1.5;
+  showScreen(); refreshShops();
+}
+function enterHub(key){
+  if (key === 'lobby') return enterLobby();
+  setPlace(key); teleport(0, 0, 0.9); portalWait = clock + 1.5; refreshShops();
 }
 function enterGame(){
   seen = M.n; lastCount = 0; myStart = Math.max(clock, M.t0); wasIt = false;
-  setPlace(M.map); setMonster(M.mon.includes(myId()));
+  setPlace(M.map); setMonster(M.mon.includes(myId()) && myMonster());
+  stunUntil = 0; held = null; hands.forEach(h => h.charge = 0);
   const i = Math.max(0, M.roster.indexOf(myId()));
   const a = i/Math.max(1, M.roster.length)*6.283;
+  const half = worlds[M.map].half;
   if (worlds[M.map].lava) teleport(Math.cos(a)*0.6, 1.0, Math.sin(a)*0.6);
-  else if (meMonster) teleport((i%3)-1, 0, -7.4);
-  else teleport(Math.cos(a)*2, 0, 6 + Math.sin(a));
+  else if (meMonster) teleport((i%3)-1, 0, -(half-1.6));
+  else teleport(Math.cos(a)*2, 0, half*0.66 + Math.sin(a));
   sfx.go();
 }
 function setUpRound(){                         // host side: monsters and runaway apes
-  bots.forEach((b,i) => { b.body.position.set((i-1)*3, 0, -7.5); b.body.rotation.y = 0; });
+  bots.forEach((b,i) => { b.body.position.set((i-1)*3, 0, -(worlds[M.map].half-1.5)); b.body.rotation.y = 0; });
 }
 function setUpLocal(){
   for (const w of Object.values(worlds)) movePlatforms(w, 0, 10);
   const solo = M.solo && (M.game === 'hunt' || M.type === 'tag');
   prey.forEach((p,i) => {
-    p.alive = solo; p.next = 0; setTurned(p, solo && M.game === 'hunt' && M.type === 'two' && i === 0);
+    p.alive = solo; p.next = 0; p.hp = 2; p.stun = 0; setTurned(p, solo && M.game === 'hunt' && M.type === 'two' && i === 0);
     const lava = M.map && worlds[M.map].lava;
     const spot = lava ? worlds[M.map].platforms[2+i*3] : null;
     p.g.position.set(spot ? spot.x : -6+i*4, spot ? spot.top : 0, spot ? spot.g.position.z : -5 + (i%2)*2);
@@ -1537,16 +1783,18 @@ function followMatch(){
   if (M.phase === 'play' && seen !== M.n && M.roster.includes(myId()) && !M.out.includes(myId()) && !scare){
     setUpLocal(); enterGame();
   }
-  if (place !== 'lobby' && !scare && (M.phase !== 'play' || M.n !== seen)){
+  if (!isHub(place) && !scare && (M.phase !== 'play' || M.n !== seen)){
     reward(true); enterLobby(); sfx.win();
   }
-  if (place !== 'lobby' && !scare) setMonster(M.mon.includes(myId()));
+  if (!isHub(place) && !scare) setMonster(M.mon.includes(myId()) && myMonster());
 }
 function reward(survived){
   const t = Math.max(0, clock - myStart);
   const coins = Math.floor(t/3 + (survived && t > 30 ? 30 : 0));
   earn(coins);
-  lastResult = (survived ? 'ROUND OVER' : 'YOU ARE OUT') + (save.dev ? '' : ` +${coins} COINS`);
+  const xp = Math.floor(t/2) + (survived && t > 30 ? 40 : 0);
+  lastResult = (survived ? 'ROUND OVER' : 'YOU ARE OUT') + (save.dev ? '' : ` +${coins} COINS  +${xp} XP`);
+  addXp(xp);
   seen = M.n;
 }
 function die(face){
@@ -1555,12 +1803,12 @@ function die(face){
   leaveAt = clock + 2.2; startScare(face);
 }
 
-function play(){
+function play(dt){
   const head = headWorld(), t = clock - M.t0, left = Math.max(0, Math.ceil(M.end - clock)), id = myId();
   const reachable = p => [...hands.map(h => h.pos), head].some(q => q.distanceTo(p) < 0.6);
   let text = `${left}s`;
   if (worlds[place].lava){
-    if (head.y < 0.5) return die(false);
+    if (head.y < (worlds[place].level || 0) + 0.5) return die(false);
     if (!banana.userData.taken && reachable(banana.position)){
       banana.userData.taken = true; lightUntil = clock + 8; sfx.bank();
     }
@@ -1575,33 +1823,20 @@ function play(){
   }
   if (M.game === 'hunt'){
     if (meMonster){
-      text = `YOU ARE THE MONSTER  ${left}s`;
-      for (const p of prey) if (p.alive && !p.turned && t > 3){
-        const chest = p.g.position.clone(); chest.y += 0.45;
-        if (reachable(chest)){
-          if (M.type === 'infect') setTurned(p, true); else p.alive = false;
-          earn(10); sfx.caught(); hands.forEach(h => buzz(h,1,200));
-        }
-      }
-    } else {
-      text = `HIDE!  ${left}s`;
-      for (const [other,o] of net.others)
-        if (t > 5 && M.mon.includes(other) && o.place === place && head.distanceTo(o.pos) < 0.95){
-          if (M.type !== 'infect') return die(true);
-          act({t:'turned'}); sfx.caught(); M.mon = [...M.mon, id]; break;
-        }
-    }
+      text = meMonster === 'titan' ? `TITAN ${left}s  TRIGGER: SMASH  BOTH GRIPS: TEAR` : `MONSTER ${left}s  HOLD TRIGGER TO PUNCH`;
+      fight(dt);
+    } else text = clock < stunUntil ? 'STUNNED!' : `HIDE!  ${left}s`;
   }
   if (M.type === 'tag'){
     if (M.solo){
       text = `TAG THEM ALL  ${left}s`;
       for (const p of prey) if (p.alive && t > 3){
         const chest = p.g.position.clone(); chest.y += 0.45;
-        if (reachable(chest)){ p.alive = false; earn(10); sfx.caught(); }
+        if (reachable(chest)){ p.alive = false; earn(10); addXp(10); sfx.caught(); }
       }
     } else if (M.it === id){
       text = `YOU ARE IT!  ${left}s`;
-      if (!wasIt){ sfx.caught(); hands.forEach(h => buzz(h,1,300)); }
+      if (!wasIt){ sfx.caught(); addXp(3); hands.forEach(h => buzz(h,1,300)); }
     } else {
       text = `DON'T GET TAGGED  ${left}s`;
       const o = net.others.get(M.it);
@@ -1621,7 +1856,7 @@ function updateButtons(){
     if (!h.live) continue;
     let best = null, bestDistance = Infinity;
     for (const b of buttons){
-      if (!b.mesh.visible || (b.tab && b.tab !== tab)) continue;
+      if (b.group !== worlds[place].group || !b.mesh.visible || (b.tab && b.tab !== tab)) continue;
       const dx = h.pos.x-b.x, dz = h.pos.z-b.z;
       if (Math.abs(dx) > b.hx || Math.abs(dz) > b.hz || Math.abs(h.pos.y-b.y-0.07) > 0.09) continue;
       const d = Math.hypot(dx,dz);
@@ -1634,7 +1869,7 @@ function updateButtons(){
 
 function ambience(now){ ambient = true; ambienceSounds(now); ambient = false; }
 function ambienceSounds(now){
-  if (place === 'lobby' || place === 'town'){
+  if (isHub(place) || worlds[place].snows){
     if (now > nextAmbient){ tone([784,880,1047,1175,1319][Math.floor(Math.random()*5)], 1.2, 0.03); nextAmbient = now + 0.5 + Math.random()*1.6; }
   } else if (worlds[place].lava){
     if (Math.random() < 0.04) tone(60 + Math.random()*80, 0.25, 0.05, 'sine', 200);
@@ -1647,6 +1882,8 @@ function decorate(now){
   lightSets.forEach((set,i) => set.visible = Math.sin(now*2.5 + i*Math.PI) > -0.55);
   flames.forEach(f => f.scale.set(1, 0.8 + Math.random()*0.4, 1));
   snow.position.y = townSnow.position.y = -((now*0.3) % 3.5);
+  for (const f of flurries) f.position.y = -((now*0.3) % 3.5);
+  for (const q of portals) q.disc.rotation.z = now*1.6;
 }
 function listen(){
   if (!analyser || audio.currentTime < deafUntil) return;
@@ -1665,6 +1902,8 @@ function updateBody(){
   me.head.visible = me.tag.visible = false;
   me.tag.position.copy(head); me.tag.position.y += 0.36;
   hands.forEach((h,i) => {
+    const size = h.charge && !scare ? 0.04 + h.charge*0.1 : 0.001;
+    me.orbs[i].position.copy(h.pos); me.orbs[i].scale.set(size,size,size);
     const slot = h.side < 0 ? 0 : 1, model = me.hands[slot], shown = !!h.live && !scare;
     model.visible = shown; me.arms[slot].forEach(m => m.visible = shown);
     model.position.copy(h.pos);
@@ -1674,7 +1913,348 @@ function updateBody(){
   });
 }
 
-dressUp(); setPlace('lobby'); showScreen();
+// ---------- XP and levels ----------
+let levelUntil = 0, levelText = '';
+function addXp(n){
+  if (save.dev || !(n > 0)) return;
+  const before = level();
+  save.xp += Math.floor(n); persist();
+  if (level() === before) return;
+  levelText = level() >= MONSTERS.titan.level && before < MONSTERS.titan.level ? 'LEVEL ' + level() + '  TITAN UNLOCKED!' : 'LEVEL UP!  LEVEL ' + level();
+  levelUntil = clock + 3.5; lastResult = levelText; sfx.win();
+  burst(headWorld().add(camera.getWorldDirection(V()).multiplyScalar(0.8)), 0xffd040, 1);
+  dressUp();
+}
+
+// ---------- Flying fur (cartoon hits, no blood) ----------
+const fx = [];
+const BITS = [ball(0.055), capsule(0.035,0.13), ball(0.1)];
+function throwBit(mesh, at, power, life=2.4){
+  mesh.position.copy(at); scene.add(mesh);
+  const a = Math.random()*6.28, out = (0.5 + Math.random()*2.2)*power;
+  fx.push({mesh, v:V(Math.cos(a)*out, 1.5 + Math.random()*3*power, Math.sin(a)*out), life, spin:4 + Math.random()*8});
+}
+function burst(at, color, size){          // 0 = a hit, 1 = knocked apart, 2 = torn apart by a Titan
+  const fur = furMat(color), count = [6,14,24][size];
+  for (let i=0;i<count;i++){
+    const m = new THREE.Mesh(BITS[size ? i%3 : 0], i%4 === 3 ? mat(FACE) : fur);
+    if (!size) m.scale.set(0.55,0.55,0.55);
+    throwBit(m, at, size === 2 ? 1.4 : 1);
+  }
+  if (size) for (let i=0;i<2;i++){                       // the googly eyes pop off
+    const eye = new THREE.Mesh(ball(0.05), glowMat(0xffffff));
+    part(eye, ball(0.022), glowMat(0x0a0806), 0,0,-0.04);
+    throwBit(eye, at, 1);
+  }
+  if (size === 2){ const wave = new THREE.Mesh(ring(0.3,0.04,32), glowMat(0xff6020));
+    wave.position.set(at.x, 0.05, at.z); wave.rotation.x = 1.57; scene.add(wave); fx.push({mesh:wave, wave:true, life:0.45}); }
+}
+function updateFx(dt){
+  for (let i=fx.length-1;i>=0;i--){
+    const f = fx[i];
+    f.life -= dt;
+    if (f.life <= 0){ scene.remove(f.mesh); fx.splice(i,1); continue; }
+    if (f.wave){ const s = 1 + (0.45-f.life)*14; f.mesh.scale.set(s,s,s); continue; }
+    f.v.y -= 9*dt;
+    f.mesh.position.addScaledVector(f.v, dt);
+    if (f.mesh.position.y < 0.06 && f.v.y < 0){ f.mesh.position.y = 0.06; f.v.y *= -0.4; f.v.x *= 0.6; f.v.z *= 0.6; }
+    else { f.mesh.rotation.x += f.spin*dt; f.mesh.rotation.z += f.spin*0.7*dt; }
+  }
+}
+const punchSound = hard => { tone(hard ? 70 : 120, 0.22, 0.2, 'triangle', 35); rustle(hard ? 500 : 900, 0.15, 0.12); };
+
+// ---------- Charged punches, smashing and tearing (when you are the monster) ----------
+let stunUntil = 0, lastHit = 0, held = null, heldGap = 0, tearWait = 0, tickAt = 0;
+function victims(){
+  const list = [];
+  for (const p of prey) if (p.alive && !p.turned) list.push({key:p, prey:p, at:p.g.position.clone().add(V(0,0.45,0))});
+  for (const [id,o] of net.others) if (o.place === place && M.roster.includes(id) && !M.mon.includes(id) && !M.out.includes(id))
+    list.push({key:id, id, at:o.pos.clone().add(V(0,-0.2,0))});
+  return list;
+}
+function strike(t, damage){
+  const away = t.at.clone().sub(headWorld()).setY(0).normalize(), titan = meMonster === 'titan';
+  if (!t.prey) return act({t:'punch', v:t.id, d:damage, titan, dx:away.x, dz:away.z});
+  const p = t.prey;
+  p.hp -= damage; p.stun = clock + 0.7; p.kb.copy(away.multiplyScalar(5));
+  if (p.hp > 0){ burst(t.at, p.color, 0); return punchSound(false); }
+  burst(t.at, p.color, titan ? 2 : 1); punchSound(true); sfx.caught();
+  p.hp = 2;
+  if (M.type === 'infect') setTurned(p, true); else p.alive = false;
+  earn(10); addXp(15);
+}
+function punch(h, charge){
+  const titan = meMonster === 'titan', head = headWorld(), range = 0.45 + charge*0.45 + (titan ? 0.3 : 0);
+  const list = clock - M.t0 > 3 ? victims() : [];
+  const distance = t => Math.min(t.at.distanceTo(h.pos), t.at.distanceTo(head));
+  buzz(h, 0.4 + charge*0.6, 80 + charge*120);
+  if (titan && charge > 0.95){                          // SMASH: everyone near the fist
+    burst(h.pos.clone(), 0xf0e0c0, 2); punchSound(true);
+    for (const t of list) if (t.at.distanceTo(h.pos) < 1.7) strike(t, 2);
+    return;
+  }
+  const hit = list.filter(t => distance(t) < range).sort((a,b) => distance(a) - distance(b))[0];
+  if (!hit) return rustle(1200, 0.18, 0.08);            // whoosh
+  strike(hit, charge > (titan ? 0.4 : 0.85) ? 2 : 1);
+}
+function fight(dt){
+  if (meMonster === 'titan'){                           // grab with both grips, then pull apart
+    const gripping = hands.every(h => h.live && (h.gamepad?.buttons?.[1]?.value || 0) > 0.6);
+    const gap = hands[0].pos.distanceTo(hands[1].pos);
+    const list = gripping && clock - M.t0 > 3 && clock > tearWait ? victims() : [];
+    let caught = list.find(t => t.key === held);
+    if (!caught){
+      caught = list.find(t => hands.every(h => h.pos.distanceTo(t.at) < 0.8));
+      held = caught?.key || null; heldGap = gap;
+      if (caught){ sfx.grab(); hands.forEach(h => buzz(h,0.6,100)); }
+    } else if (gap > heldGap + 0.35){ strike(caught, 2); held = null; tearWait = clock + 2; }
+  }
+  for (const h of hands){
+    const pull = h.live ? h.gamepad?.buttons?.[0]?.value || 0 : 0;
+    if (pull > 0.6 && clock > (h.cool || 0)){
+      h.charge = Math.min(1, (h.charge || 0) + dt);
+      if (clock > tickAt){ tone(200 + h.charge*600, 0.06, 0.07, 'square'); buzz(h, 0.1 + h.charge*0.4, 30); tickAt = clock + 0.16; }
+    } else if (pull < 0.3 && h.charge){
+      const charge = h.charge; h.charge = 0; h.cool = clock + 1.2; punch(h, charge);
+    }
+  }
+}
+function applyHits(){                                    // what the host says got hit
+  for (const hit of M.hits || []){
+    if (!(hit.id > lastHit)) continue;
+    lastHit = hit.id;
+    const mine = hit.v === myId(), other = net.others.get(hit.v);
+    const at = mine ? headWorld() : other?.pos.clone();
+    if (!at || (mine ? scare : other.place !== place)) continue;
+    burst(at, rgbColor(mine ? save.rgb : other.state.c || [5,3,1]), hit.k ? (hit.titan ? 2 : 1) : 0);
+    punchSound(hit.k);
+    if (!mine) continue;
+    stunUntil = clock + 0.7; velocity.set(hit.dx*5, 3.2, hit.dz*5); history.length = 0;
+    hands.forEach(h => { h.planted = false; h.charge = 0; buzz(h, 1, 300); });
+    if (hit.k){ if (M.type === 'infect') sfx.caught(); else die(true); }
+  }
+}
+// a red arrow over whoever is IT
+const itMark = new THREE.Mesh(cone(0.09,0.18,4), glowMat(0xff2010));
+itMark.rotation.x = 3.14; itMark.visible = false; scene.add(itMark);
+
+// ---------- Lava maps: stepping stones that climb higher towards the edge ----------
+for (const theme of Object.keys(THEMES)){
+  const w = worlds[theme + '_lava'], g = w.group, rnd = w.lavaLayout;
+  platform(w, 0,0,2.4,1.0);
+  [[2.7,8,1.2,1.0,0.5],[5.4,10,1.5,1.4,0.8],[8.4,13,1.7,2.0,1.4]].forEach(([r,count,size,low,spread]) => {
+    for (let i=0;i<count;i++){
+      const a = i/count*6.283 + rnd()*0.2, out = r + (rnd()-0.5)*0.5;
+      platform(w, Math.cos(a)*out, Math.sin(a)*out, size, low + (i%3)/2*spread);
+    }
+  });
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
+  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; g.add(sea); w.sea = sea;
+  for (let i=0;i<8;i++) glow(g, 0xff5a10, 3.5, Math.cos(i*0.8)*6, 0.15, Math.sin(i*0.8)*6);
+  for (let i=0;i<20;i++){                              // the theme, poking out around the edge
+    const a = i/20*6.283, x = Math.cos(a)*10.8, z = Math.sin(a)*10.8;
+    if (theme === 'village'){ piece(g, cube(1.2,2+(i%3),1.2), [0x9a3b34,0x2f6b4a,0x3a5a8c][i%3], x,1+(i%3)/2,z); piece(g, cone(1,0.8,4), 0xf4f8fc, x,2.4+(i%3),z); }
+    if (theme === 'resort'){ piece(g, cone(0.9,2.6+(i%3),8), 0x14522a, x,1.3+(i%3)/2,z); piece(g, cone(0.35,0.5,8), 0xf4f8fc, x,2.7+(i%3),z); }
+    if (theme === 'factory'){ piece(g, cube(1.1,1.1+(i%4),1.1), [0xb3202a,0x1f5fbf,0xd9a520,0x1d7a3a][i%4], x,0.55+(i%4)/2,z); piece(g, cube(1.14,0.18,1.14), 0xf4f0e6, x,0.9+(i%4),z); }
+  }
+}
+for (const key of Object.values(MAPS).flat()) if (key.includes('_')) bake(worlds[key].group);
+
+// ---------- Portals ----------
+const portals = [];
+let portalWait = 0;
+function swirl(color){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = color; g.fillRect(0,0,128,128);
+  g.strokeStyle = '#ffffff'; g.lineWidth = 6;
+  for (let i=0;i<5;i++){ g.globalAlpha = 0.25 + i*0.12; g.beginPath(); g.arc(64,64, 10+i*11, i*1.3, i*1.3+3.6); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function portal(group, x,z, color, title, sub, go){
+  const p = new THREE.Group(); p.position.set(x,0.6,z); p.rotation.y = Math.atan2(-x, 0.6-z); group.add(p);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.42,28),
+    new THREE.MeshBasicMaterial({map:swirl(color), transparent:true, opacity:0.85, side:THREE.DoubleSide, fog:false}));
+  p.add(disc);
+  p.add(new THREE.Mesh(ring(0.46,0.06,32), glowMat(parseInt(color.slice(1),16))));
+  label(p, 0.8,0.25, 0,0.7,0.02, 512,160).say(title, sub);
+  portals.push({group, x, z, disc, go});
+}
+function usePortals(){
+  if (clock < portalWait) return;
+  const head = headWorld();
+  for (const q of portals){
+    if (q.group !== worlds[place].group) continue;
+    const walked = Math.hypot(head.x-q.x, head.z-q.z) < 0.4 && head.y < 1.6;
+    if (walked || hands.some(h => h.live && h.pos.distanceTo(V(q.x,0.6,q.z)) < 0.28)){
+      portalWait = clock + 2; sfx.grab(); q.go(); return;
+    }
+  }
+}
+const toMode = game => () => {
+  if (M.phase !== 'idle') return setStatus('A GAME IS ALREADY QUEUED');
+  choice = game; choiceType = lastType[game];
+  queue(false); teleport(0, 0, 0.15);                   // back to the map vote
+};
+portal(lobby, -2.1,-2.4, '#d02838', 'NORMAL', 'ESCAPE THE MONSTERS', toMode('survive'));
+portal(lobby, -1.0,-3.2, '#e07010', 'FLOOR IS LAVA', 'IT KEEPS RISING', toMode('lava'));
+portal(lobby,  1.0,-3.2, '#7a30b0', 'BE THE MONSTER', 'PUNCH AND SMASH', toMode('hunt'));
+portal(lobby,  2.1,-2.4, '#208a50', 'TAG', "DON'T BE IT", toMode('tag'));
+portal(lobby, -3.5,0.4, '#2068c0', 'SHOP', 'CLOTHES AND THINGS', () => enterHub('shop'));
+portal(lobby, -3.5,2.2, '#901018', 'MONSTER LAIR', 'NEW BEASTS', () => enterHub('lair'));
+
+// ---------- The two shop rooms ----------
+const shopTiles = [];
+function room(key, title, floor, wall){
+  const w = world(key, title, false), g = w.group;
+  w.half = 3.6;
+  solid(g, 0,-0.5,0, 7.2,1,7.2, floor, 'carpet'); walls(g, 'wood', wall, 3.6, 3.4);
+  for (let i=0;i<40;i++) piece(g, ball(0.05), BULBS[i%4], -3.5+i*0.18, 2.5 - Math.abs(Math.sin(i*0.4))*0.2, -3.25, true);
+  portal(g, 2.4,2.4, '#2068c0', 'LOBBY', 'WAY OUT', () => enterHub('lobby'));
+  return w;
+}
+function shopItem(g, item, x,z,turn){
+  solid(g, x,0.17,z, 0.4,0.34,0.4, item.xmas ? 0x7a1a24 : 0x4a2a1c, 'wood');
+  const b = button(x,0.345,z, 0.38,0.34, turn, [item.name], () => {
+    if (!owns(item.id)){
+      if (save.coins < item.price){ sfx.error(); return refreshShops('NOT ENOUGH COINS'); }
+      save.coins -= item.price; save.own.push(item.id);
+    }
+    if (save.wear[item.slot] === item.id) delete save.wear[item.slot];
+    else save.wear[item.slot] = item.id;
+    persist(); sfx.coin(); dressUp(); refreshShops('LOOKING GOOD');
+  }, g);
+  shopTiles.push(() => b.mesh.say(item.name,
+    save.wear[item.slot] === item.id ? 'WEARING' : owns(item.id) ? 'OWNED' : item.price + ' COINS'));
+  // the thing itself, floating behind its button
+  const show = new THREE.Group(), dummy = {rgb:[5,3,1], wear:{[item.slot]:item.id}, monster:false};
+  const back = 0.22;
+  show.position.set(x - Math.sin(turn)*back, 0.72, z - Math.cos(turn)*back); show.rotation.y = turn + 3.14;
+  if (item.slot === 'hat'){ const m = makeHat(item.id); m.position.y = -0.17; show.add(m); part(show, ball(0.09), mat(0x55586a), 0,-0.12,0); }
+  if (item.slot === 'glasses'){ const m = makeGlasses(item.id); m.position.z = 0.12; show.add(m); }
+  if (item.slot === 'shirt'){ const m = makeTorso(dummy); m.scale.set(0.6,0.6,0.6); m.position.y = 0.2; show.add(m); }
+  if (item.slot === 'gloves') show.add(makeApeHand(-1, dummy, false));
+  if (item.slot === 'held'){ const m = makeHeld(item.id); m.position.set(0,-0.08,0); show.add(m); }
+  g.add(show);
+}
+{
+  const g = room('shop', 'SHOP', 0x7a2a30, 0x2f5a44).group;
+  const of = slot => ITEMS.filter(i => i.slot === slot);
+  of('hat').forEach((item,i) => shopItem(g, item, -2.7 + i*0.47, -2.3, 0));
+  of('glasses').forEach((item,i) => shopItem(g, item, 0.6 + i*0.47, -2.3, 0));
+  of('shirt').forEach((item,i) => shopItem(g, item, -2.6, -1.3 + i*0.5, Math.PI/2));
+  of('held').forEach((item,i) => shopItem(g, item, 2.6, -1.4 + i*0.5, -Math.PI/2));
+  of('gloves').forEach((item,i) => shopItem(g, item, -0.75 + i*0.5, 2.6, Math.PI));
+  const glass = new Reflector(new THREE.PlaneGeometry(2.4,1.3), {textureWidth:512, textureHeight:512, color:0x99aabb});
+  glass.position.set(0,1.55,-3.26); glass.userData.moves = true; g.add(glass); showSelfIn(glass);
+}
+function statue(kind, scale){
+  const b = makeBody({rgb:[0,0,0], wear:{}, monster:kind}, '', false), g = new THREE.Group();
+  b.hands.forEach((hand,i) => {
+    const at = V((i ? 1 : -1)*0.42, -0.62, -0.12);
+    hand.position.copy(at); placeArm(b.arms[i], V(), 0, i ? 1 : -1, at); g.add(hand, ...b.arms[i]);
+  });
+  g.add(b.head, b.torso);
+  g.scale.set(scale,scale,scale); g.rotation.y = Math.PI;
+  return g;
+}
+const lairTiles = [];
+{
+  const g = room('lair', 'MONSTER LAIR', 0x241c20, 0x3a1a20).group;
+  Object.entries(MONSTERS).forEach(([kind, m], i) => {
+    const x = (i-0.5)*2.2, scale = kind === 'titan' ? 1.35 : 1;
+    solid(g, x,0.12,-2.2, 1.4,0.24,1.2, 0x2a2c33, 'metal');
+    const s = statue(kind, scale); s.position.set(x, 0.24 + 0.72*scale, -2.2); g.add(s);
+    glow(g, kind === 'titan' ? 0xff2010 : 0xa020c0, 2.6, x,1.2,-2.7);
+    for (let k=0;k<6;k++) piece(g, tube(0.025,0.025,2.4,6), 0x55626a, x-0.75+k*0.3, 1.2, -3.0);
+    solid(g, x,0.17,-1.2, 0.7,0.34,0.4, 0x3a0a10, 'wood');
+    const b = button(x,0.345,-1.2, 0.66,0.36, 0, [m.name], () => {
+      if (!hasMonster(kind)){
+        if (save.coins < m.price){ sfx.error(); return refreshShops(`NEEDS LEVEL ${m.level} OR ${m.price} COINS`); }
+        save.coins -= m.price; save.monsters.push(kind);
+      }
+      save.monster = kind; persist(); sfx.scream(); refreshShops(m.name + ' CHOSEN');
+    }, g);
+    lairTiles.push(() => b.mesh.say(m.name,
+      myMonster() === kind ? 'YOUR MONSTER' : hasMonster(kind) ? 'TAP TO USE' : `LV ${m.level} OR ${m.price} COINS`));
+  });
+}
+const shopSign = label(worlds.shop.group, 1.6,0.5, 0,2.75,-3.2, 640,200);
+const lairSign = label(worlds.lair.group, 2.4,0.6, 0,2.9,-3.2, 768,200);
+function refreshShops(note='PLAY GAMES TO EARN MORE'){
+  const purse = save.dev ? 'UNLIMITED COINS  LEVEL MAX' : `${save.coins} COINS  LEVEL ${level()}`;
+  shopSign.say('SHOP', purse, note);
+  lairSign.say('MONSTER LAIR', purse, note);
+  shopTiles.forEach(f => f()); lairTiles.forEach(f => f());
+}
+bake(worlds.shop.group); bake(worlds.lair.group);
+
+// ---------- Leaderboard ----------
+const leaders = label(lobby, 1.7,1.2, 4.68,1.5,0.7, 640,450);
+leaders.rotation.y = -Math.PI/2;
+let leaderText = '';
+function drawLeaders(){
+  const list = [[save.name, level()], ...[...net.others.values()].map(o => [o.name || 'APE', o.level || 1])]
+    .sort((a,b) => b[1]-a[1]).slice(0,6);
+  const lines = ['LEADERBOARD', ...list.map(([n,l],i) => `${i+1}. ${n}   LV ${l >= 99 ? 'MAX' : l}`)];
+  while (lines.length < 7) lines.push(' ');
+  lines.push(save.dev ? 'YOUR XP: MAX' : `YOUR XP: ${save.xp} / ${level()*level()*60}`);
+  if (leaderText !== lines.join()){ leaderText = lines.join(); leaders.say(...lines); }
+}
+
+// ---------- Side game: Chimney Toss ----------
+const SACK = V(1.9,0.46,0.3);
+solid(lobby, 1.9,0.16,0.3, 0.45,0.32,0.45, 0x8a6a3a, 'wood');
+piece(lobby, ring(0.2,0.04,14), 0x6a4a20, 1.9,0.33,0.3).rotation.x = 1.57;
+label(lobby, 0.7,0.2, 1.9,0.85,0.3, 448,128).say('CHIMNEY TOSS', 'SQUEEZE, SWING, LET GO');
+const CHIMNEYS = [[3.1,1.5,0.55,10],[4.2,2.5,0.75,20],[2.6,4.1,0.95,35]];
+for (const [x,z,h,points] of CHIMNEYS){
+  solid(lobby, x,h/2,z, 0.36,h,0.36, 0x7a3b2e);
+  for (const s of [-1,1]){
+    piece(lobby, cube(0.46,0.07,0.06), 0xf4f8fc, x,h+0.035,z+s*0.2);
+    piece(lobby, cube(0.06,0.07,0.34), 0xf4f8fc, x+s*0.2,h+0.035,z);
+  }
+  const sign = label(lobby, 0.3,0.14, x,h*0.6,z, 256,128);
+  sign.say(points + ' XP'); sign.rotation.y = Math.atan2(1.9-x, 0.3-z);
+  sign.position.x += Math.sin(sign.rotation.y)*0.27; sign.position.z += Math.cos(sign.rotation.y)*0.27;
+}
+const present = new THREE.Group();
+part(present, cube(0.14,0.14,0.14), mat(0x1d7a3a), 0,0,0);
+part(present, cube(0.145,0.145,0.025), mat(0xf4c030), 0,0,0);
+part(present, cube(0.025,0.145,0.145), mat(0xf4c030), 0,0,0);
+present.position.copy(SACK); scene.add(present);
+const tossing = {hand:null, flying:false, v:V(), streak:0};
+function toss(dt){
+  const squeezed = h => h.live && Math.max(h.gamepad?.buttons?.[0]?.value || 0, h.gamepad?.buttons?.[1]?.value || 0) > 0.55;
+  for (const h of hands){
+    h.swing ||= V(); h.was ||= h.pos.clone();
+    h.swing.lerp(h.pos.clone().sub(h.was).divideScalar(dt), 0.45); h.was.copy(h.pos);
+    if (!tossing.hand && !tossing.flying && squeezed(h) && h.pos.distanceTo(SACK) < 0.35){ tossing.hand = h; sfx.grab(); buzz(h,0.4,40); }
+  }
+  const h = tossing.hand;
+  if (h){
+    present.position.copy(h.pos); present.position.y += 0.09;
+    if (!squeezed(h)){ tossing.hand = null; tossing.flying = true; tossing.v.copy(h.swing).multiplyScalar(1.3).clampLength(0,9); sfx.jump(); }
+  } else if (tossing.flying){
+    const before = present.position.y;
+    tossing.v.y -= 9.8*dt;
+    present.position.addScaledVector(tossing.v, dt);
+    present.rotation.x += 6*dt;
+    const at = present.position;
+    const scored = CHIMNEYS.find(([x,z,top]) => before >= top+0.05 && at.y < top+0.05 && Math.hypot(at.x-x, at.z-z) < 0.27);
+    if (scored){
+      tossing.streak++;
+      const xp = scored[3] + Math.min(5, tossing.streak-1)*5;
+      lastResult = `IN THE CHIMNEY! +${xp} XP  STREAK ${tossing.streak}`;
+      sfx.bank(); burst(at.clone(), 0xffd040, 0); addXp(xp);
+    } else if (at.y < 0.07 || Math.abs(at.x) > 4.8 || Math.abs(at.z) > 4.8) tossing.streak = 0;
+    else return;
+    tossing.flying = false; present.position.copy(SACK); present.rotation.x = 0;
+  }
+}
+
+dressUp(); setPlace('lobby'); showScreen(); refreshShops();
 
 renderer.setAnimationLoop(ms => {
   const now = clock = ms/1000;
@@ -1696,9 +2276,10 @@ renderer.setAnimationLoop(ms => {
       updateBody();
       ambience(now);
       if (now > nextListen){ listen(); nextListen = now + 0.2; }
-      if (place === 'lobby'){
-        updateButtons(); updateLobby();
-      } else play();
+      if (isHub(place)){
+        updateButtons(); updateLobby(); usePortals();
+        if (place === 'lobby') toss(dt);
+      } else { applyHits(); play(dt); }
     }
 
     const running = M.phase === 'play';
@@ -1715,13 +2296,19 @@ renderer.setAnimationLoop(ms => {
     if (!scare){
       bots.forEach((b,i) => b.body.visible = running && M.game === 'survive' && place === M.map && i < botCount(now - M.t0));
       prey.forEach(p => p.g.visible = p.alive && place === M.map);
-      banana.visible = place !== 'lobby' && !banana.userData.taken && !!worlds[place].lava;
+      banana.visible = !isHub(place) && !banana.userData.taken && !!worlds[place].lava;
       banana.rotation.y = now*2;
-      banner.visible = place !== 'lobby';
+      banner.visible = !isHub(place) || clock < levelUntil;
+      if (clock < levelUntil) hud(levelText);
+      const tagged = running && M.type === 'tag' && net.others.get(M.it);
+      itMark.visible = !!tagged && tagged.place === place;
+      if (tagged){ itMark.position.copy(tagged.pos); itMark.position.y += 0.62; itMark.rotation.y = now*3; }
+      present.visible = place === 'lobby';
       for (const o of net.others.values()) if (o.body) bodyParts(o.body).forEach(part => part.visible = o.place === place);
       decorate(now);
     }
     animateBots(now);
+    updateFx(dt);
     if (net.room && now > nextSend){
       nextSend = now + 1/15;
       if (net.host) send(worldMessage()); else send({t:'p', s:myState()});
@@ -1732,6 +2319,7 @@ renderer.setAnimationLoop(ms => {
   myShadow.position.set(under.x, 0.02, under.z);
   lavaTexture.offset.set(now*0.015, Math.sin(now*0.3)*0.05);
   sky.visible = !scare && worlds[place].sky;
+  sky.position.set(under.x, 0, under.z);
   renderer.render(scene, camera);
 });
 
