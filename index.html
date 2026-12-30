@@ -46,11 +46,8 @@ const MONSTER_START_SPEED = 1.4, MONSTER_TOP_SPEED = 3.0;
 
 const HAND_R = 0.07, BODY_R = 0.22, BODY_DROP = HEAD_HEIGHT - BODY_R;
 const LOBBY_X = 0, LAVA_X = 0;        // only one map is shown at a time
-const GAMES = {survive:'NORMAL', hunt:'BE THE MONSTER', lava:'FLOOR IS LAVA', tag:'TAG'};
-const THEMES = {village:'SNOW VILLAGE', resort:'SKI RESORT', factory:'TOY FACTORY'};
-const themed = mode => Object.keys(THEMES).map(t => t + '_' + mode);
-const MAPS = {survive:['reactor','town',...themed('survive')], hunt:['backrooms','tramp',...themed('hunt')],
-              lava:['cave','furnace',...themed('lava')], tag:['town','tramp',...themed('tag')]};
+const GAMES = {survive:'NORMAL', hunt:'BE THE MONSTER', lava:'FLOOR IS LAVA'};
+const MAPS = {survive:['jungle','arctic','monkeycity'], hunt:['mansion','carnival','forest'], lava:['lavafactory','volcano','meltcity']};
 const isHub = key => key === 'lobby' || key === 'shop' || key === 'lair';
 // everything you can buy: [id, slot, name, coins, christmas]
 const SLOTS = ['hat','glasses','shirt','gloves','held'];
@@ -147,13 +144,13 @@ scene.add(new THREE.HemisphereLight(0x99aacc, 0x2a2018, 1.0));
 
 const rig = new THREE.Group();
 scene.add(rig);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 40);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 90);
 rig.add(camera);
 const lamp = new THREE.PointLight(0xffe2b0, 5, 9, 1.5);
 camera.add(lamp);
 
-const lobby = new THREE.Group(), arena = new THREE.Group(), lavaMap = new THREE.Group();
-scene.add(lobby, arena, lavaMap);
+const lobby = new THREE.Group();
+scene.add(lobby);
 const moonlight = new THREE.DirectionalLight(0xbfd0ff, 0.9);
 moonlight.position.set(-4,10,3); scene.add(moonlight);
 
@@ -330,22 +327,13 @@ const sfx = {
 function solid(group, x,y,z,w,h,d,color,kind='stone'){
   const surface = color === null ? null :
     ['metal','yellow','carpet','snow'].includes(kind) ? kind : kind === 'house' || kind === 'tramp' || kind === 'pad' ? null :
-    h >= 4 ? (group === arena ? 'brick' : 'wood') : group === arena ? (kind === 'wood' ? 'wood' : 'floor') : null;
+    h >= 4 ? 'wood' : null;
   if (surface) textured(group, surface, x,y,z,w,h,d);
   else if (color !== null) piece(group, cube(w,h,d), color, x,y,z);
   const box = new THREE.Box3().setFromCenterAndSize(V(x,y,z), V(w,h,d));
   box.kind = kind; (group.userData.solids ||= []).push(box);
   return box;
 }
-
-// ---------- The furnace (lava map) ----------
-solid(arena, 0,2.5,-9, 18,5,0.6, 0x4a4f52);
-solid(arena, 0,2.5, 9, 18,5,0.6, 0x4a4f52);
-solid(arena, -9,2.5,0, 0.6,5,18, 0x43484b);
-solid(arena,  9,2.5,0, 0.6,5,18, 0x43484b);
-[[-3,-2],[3,1],[-4,4],[5,-5],[0,-5]].forEach(([x,z]) => solid(arena, x,0.6,z, 1.4,1.2,1.4, 0x6b4a2b, 'wood'));
-solid(arena, -6,1.6,-6, 3,3.2,3, 0x555049);
-solid(arena, -3.8,0.8,-6, 1.4,1.6,1.4, 0x6b4a2b, 'wood');
 
 // ---------- Christmas lobby ----------
 const L = LOBBY_X;
@@ -485,19 +473,19 @@ banner.material.depthTest = false; banner.renderOrder = 10; banner.visible = fal
 
 // the four modes (walking into a portal starts one too)
 let choice = null, choiceType = '';
-const lastType = {survive:'classic', hunt:'one', lava:'survive', tag:'tag'};
+const lastType = {survive:'classic', hunt:'one', lava:'tag'};
 Object.entries(GAMES).forEach(([game, title], i) => {
-  const x = (i-1.5)*0.52, z = -1.3;
-  solid(lobby, x,0.17,z, 0.46,0.34,0.36, [0xc0282a,0x6a2a9a,0xe06a10,0x1f7a4a][i], 'wood');
+  const x = (i-1)*0.62, z = -1.3;
+  solid(lobby, x,0.17,z, 0.5,0.34,0.36, [0xc0282a,0x6a2a9a,0xe06a10][i], 'wood');
   const words = title.split(' ');
-  button(x,0.345,z, 0.43,0.32, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words, () => {
+  button(x,0.345,z, 0.46,0.32, 0, words.length > 2 ? [words.slice(0,2).join(' '), words[2]] : words, () => {
     if (M.phase !== 'idle') return setStatus('A GAME IS ALREADY QUEUED');
     choice = game; choiceType = lastType[game];
     setStatus(title + ': PICK AND PRESS PLAY');
   });
 });
 solid(lobby, 0,0.17,-0.68, 1.5,0.34,0.44, 0x2b211b, 'wood');
-const TYPES = {hunt:[['one','1 MONSTER'],['two','2 MONSTERS'],['infect','INFECTION']]};
+const TYPES = {hunt:[['one','1 MONSTER'],['two','2 MONSTERS'],['infect','INFECTION']], lava:[['tag','TAG'],['survive','SURVIVE']]};
 const typeButtons = [];
 for (const [game,list] of Object.entries(TYPES)) list.forEach(([type,title], i) => {
   const b = button((i-(list.length-1)/2)*0.47, 0.345, -0.79, 0.44,0.17, 0, [title], () => { choiceType = lastType[game] = type; });
@@ -631,49 +619,13 @@ for (const [x,z,size] of [[-2.3,-3.6,0.45],[-3.6,-2,0.6],[-3.3,-0.9,0.3],[3.8,3.
   for (const s of [-1,1]) piece(lobby, ring(size*0.13,size*0.04,10), 0xf4f0e6, L+x+s*size*0.13, size+size*0.08, z);
 }
 
-// ---------- Details: chase map ----------
-for (const [x,z] of [[-3,-2],[3,1],[-4,4],[5,-5],[0,-5]]){           // crate frames
-  for (const dx of [-0.71,0.71]) for (const dz of [-0.71,0.71]) piece(arena, cube(0.09,1.22,0.09), 0x3b2615, x+dx,0.61,z+dz);
-  for (const y of [0.08,1.15]){
-    for (const dz of [-0.71,0.71]) piece(arena, cube(1.46,0.09,0.06), 0x3b2615, x,y,z+dz);
-    for (const dx of [-0.71,0.71]) piece(arena, cube(0.06,0.09,1.46), 0x3b2615, x+dx,y,z);
-  }
-}
-for (const [x,z] of [[7.8,-7.8],[7,-8],[8,-6.9],[-8,8],[-7.1,8.1],[8,2],[-8.1,-1]]){   // barrels
-  piece(arena, tube(0.34,0.34,0.95,14), 0x6e3a1e, x,0.48,z);
-  for (const y of [0.15,0.5,0.85]) piece(arena, ring(0.345,0.022), 0x2a2a2a, x,y,z).rotation.x = 1.57;
-}
-for (const z of [-8.6,8.6]) for (const [y,color] of [[4.2,0x6a4a30],[3.95,0x44525a]]){   // pipes
-  piece(arena, tube(0.09,0.09,17.4), color, 0,y,z).rotation.z = 1.57;
-  for (let x=-7.5;x<=7.5;x+=2.5) piece(arena, ring(0.1,0.03,10), 0x22262a, x,y,z).rotation.y = 1.57;
-}
-for (const x of [-8.6,8.6]) for (let z=-6;z<=6;z+=4){                // pillars and red lamps
-  piece(arena, cube(0.3,5,0.5), 0x34383b, x,2.5,z);
-  piece(arena, ball(0.11), 0xff2a1a, x*0.97,3.1,z, true);
-  piece(arena, ring(0.14,0.018,10), 0x1a1a1a, x*0.97,3.1,z).rotation.x = 1.57;
-}
-for (let i=0;i<40;i++){                                              // hanging chains
-  const link = piece(arena, ring(0.07,0.016,10), 0x777b80, [-1.5,2.2,6,-5][i%4], 5 - Math.floor(i/4)*0.12, [3,-3,4,0][i%4]);
-  link.rotation.y = Math.floor(i/4)%2 * 1.57;
-}
-// stars and moon over the open roof
-for (let i=0;i<220;i++){
+// stars over the lobby
+for (let i=0;i<90;i++){
   const a = Math.random()*6.28, r = 6 + Math.random()*14;
-  for (const [group,cx] of [[arena,0],[lobby,0]]) if (group === arena || i < 90)
-    piece(group, cube(0.04,0.04,0.04), 0xbfd0ff, cx+Math.cos(a)*r, 9+Math.random()*9, Math.sin(a)*r, true);
+  piece(lobby, cube(0.04,0.04,0.04), 0xbfd0ff, Math.cos(a)*r, 9+Math.random()*9, Math.sin(a)*r, true);
 }
-piece(arena, ball(0.9), 0xe8ecd0, -10,14,-14, true);
+const lavaTexture = paint('lava'); lavaTexture.repeat.set(10,10);
 
-// ---------- Lava cave ----------
-const X = 0;
-lavaMap.userData.solids = [];
-for (const [dx,dz,w,d] of [[0,-12,24,0.8],[0,12,24,0.8],[-12,0,0.8,24],[12,0,0.8,24]])
-  lavaMap.userData.solids.push((textured(lavaMap, 'rock', X+dx,3,dz, w,6,d), new THREE.Box3().setFromCenterAndSize(V(X+dx,3,dz), V(w,6,d))));
-const lavaTexture = paint('lava'); lavaTexture.repeat.set(5,5);
-for (let i=0;i<60;i++){                                        // stalagmites around the edge
-  const a = i/60*6.28, r = 10 + (i%3)*0.5;
-  piece(lavaMap, cone(0.3+(i%4)*0.14, 1+(i%5)*0.7, 7), [0x2c2422,0x3a302c,0x221b1a][i%3], X+Math.cos(a)*r, 0.5+(i%5)*0.3, Math.sin(a)*r);
-}
 // ---------- Sky and glows ----------
 function gradient(stops, radial){
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -686,6 +638,7 @@ function gradient(stops, radial){
 }
 const sky = new THREE.Mesh(new THREE.SphereGeometry(30,24,16), new THREE.MeshBasicMaterial({
   map:gradient([[0,'#02040c'],[0.35,'#0a1438'],[0.55,'#2a2c58'],[1,'#05060c']]), side:THREE.BackSide, fog:false}));
+sky.renderOrder = -1; sky.material.depthWrite = false;          // always behind everything
 scene.add(sky);
 const halo = gradient([[0,'rgba(255,255,255,1)'],[0.25,'rgba(255,255,255,0.35)'],[1,'rgba(255,255,255,0)']], true);
 function glow(group, color, size, x,y,z){
@@ -696,7 +649,6 @@ function glow(group, color, size, x,y,z){
 glow(lobby, 0xffd060, 0.9, L-3.3,2.62,-3.3);
 glow(lobby, 0xff7a20, 1.4, L+4.1,0.4,-1.5);
 for (let i=0;i<8;i++) glow(lobby, [0xff5050,0x60ff80,0xffd060][i%3], 0.45, L-4.3+i*1.23, 2.6, -4.55);
-for (const x of [-8.3,8.3]) for (let z=-6;z<=6;z+=4) glow(arena, 0xff2010, 1.5, x,3.1,z);
 
 // ---------- More maps ----------
 const worlds = {};
@@ -704,12 +656,7 @@ function world(key, title, sky, extra={}){
   const group = new THREE.Group(); scene.add(group); group.userData.solids = [];
   return worlds[key] = {key, title, group, sky, platforms:[], ...extra};
 }
-Object.assign(worlds, {
-  lobby:{group:lobby, sky:true, platforms:[]},
-  furnace:{key:'furnace', title:'THE FURNACE', group:arena, sky:true, platforms:[], lava:true},
-  cave:{key:'cave', title:'LAVA CAVE', group:lavaMap, sky:true, platforms:[], lava:true}
-});
-worlds.furnace.maxLava = worlds.cave.maxLava = 0.8;
+worlds.lobby = {group:lobby, sky:true, platforms:[]};
 function walls(g, kind, color, size=9, h=5){
   for (const s of [-1,1]){
     solid(g, 0,h/2,s*size, size*2+0.6,h,0.6, color, kind);
@@ -717,121 +664,18 @@ function walls(g, kind, color, size=9, h=5){
   }
 }
 
-// reactor
-{
-  const w = world('reactor','REACTOR', false), g = w.group;
-  solid(g, 0,-0.5,0, 18,1,18, 0x2c3438, 'metal'); walls(g, 'metal', 0x3a454a);
-  solid(g, 0,0.25,0, 3.2,0.5,3.2, 0x22282c, 'metal');
-  solid(g, 0,1.9,0, 1.1,2.8,1.1, null, 'metal');
-  piece(g, tube(0.45,0.45,2.8,20), 0x39ff88, 0,1.9,0, true);
-  for (const y of [0.6,1.3,2.0,2.7,3.3]) piece(g, ring(0.62,0.07,28), 0x5a666c, 0,y,0).rotation.x = 1.57;
-  glow(g, 0x30ff80, 4.5, 0,1.9,0);
-  for (const [x,z] of [[-5,-4],[5,-4],[-5,4],[5,4]]){
-    solid(g, x,0.45,z, 2,0.9,1, 0x4a555c, 'metal');
-    for (let i=0;i<5;i++) piece(g, cube(0.22,0.03,0.16), [0x39ff88,0xffb020,0x30a0ff,0xff4040,0x39ff88][i], x-0.7+i*0.35,0.92,z, true);
-    solid(g, x*1.45,1.0,z*0.45, 1.2,2,1.2, 0x55626a, 'metal');
-  }
-  for (const s of [-1,1]) for (let x=-7;x<=7;x+=3.5){
-    piece(g, tube(0.2,0.2,4.6,12), 0x6b7880, x,2.3,s*8.5);
-    piece(g, ring(0.22,0.05), 0xe8b820, x,1.2,s*8.5).rotation.x = 1.57;
-    piece(g, ball(0.09), 0x39ff88, x+0.9,3.4,s*8.65, true);
-  }
-  for (let i=0;i<48;i++){ const a = i/48*6.283;
-    piece(g, cube(0.3,0.012,0.12), i%2 ? 0xe8b820 : 0x141414, Math.cos(a)*2.4,0.008,Math.sin(a)*2.4).rotation.y = -a; }
-}
-
-// Christmas town, outdoors in the snow
-{
-  const w = world('town','CHRISTMAS TOWN', true, {snows:true}), g = w.group;
-  solid(g, 0,-0.5,0, 22,1,22, 0xdfe8f0, 'snow'); walls(g, 'snow', 0xdfe8f0, 11, 1.6);
-  [[-7,-6,0x9a3b34],[0,-8,0x2f6b4a],[7,-6,0x3a5a8c],[-8,4,0xa8742c],[8,4,0x6a3a6a],[0,8.5,0x9a3b34]].forEach(([x,z,c]) => {
-    solid(g, x,1.1,z, 2.8,2.2,2.2, c, 'house');
-    const roof = piece(g, cone(2.15,1.3,4), 0xf4f8fc, x,2.85,z); roof.rotation.y = 0.785;
-    piece(g, cube(0.3,0.7,0.3), 0x5a3a30, x+0.8,3.0,z);
-    const front = z > 0 ? -1.11 : 1.11;
-    piece(g, cube(0.55,0.95,0.04), 0x4a2a18, x,0.48,z+front);
-    for (const s of [-1,1]){
-      piece(g, cube(0.55,0.55,0.03), 0xffd87a, x+s*0.85,1.15,z+front, true);
-      piece(g, cube(0.6,0.05,0.06), 0x3a2416, x+s*0.85,1.15,z+front);
-      piece(g, cube(0.05,0.6,0.06), 0x3a2416, x+s*0.85,1.15,z+front);
-    }
-    for (let i=0;i<9;i++) piece(g, ball(0.06), [0xff3030,0x50e060,0xffd040][i%3], x-1.28+i*0.32,2.18,z+front, true);
-  });
-  solid(g, 0,0.3,0, 1.6,0.6,1.6, 0x6b4a2b, 'wood');
-  [[1.4,1.4,1.4],[1.05,1.3,2.2],[0.7,1.2,2.95]].forEach(([r,h,y]) => piece(g, cone(r,h,12), 0x14522a, 0,y,0));
-  piece(g, ball(0.18), 0xffe066, 0,3.65,0, true); glow(g, 0xffd060, 1.6, 0,3.65,0);
-  for (let i=0;i<30;i++){ const u = i/30, a = i*2.4, r = 1.3*(1-u)+0.15;
-    piece(g, ball(0.07), [0xff3030,0xffd040,0x40a0ff][i%3], Math.cos(a)*r,0.9+u*2.5,Math.sin(a)*r, true); }
-  for (const [x,z] of [[-3.5,-2.5],[3.5,-2.5],[-3.5,3],[3.5,3]]){
-    piece(g, tube(0.05,0.08,2.2,8), 0x1c1c20, x,1.1,z);
-    piece(g, ball(0.15), 0xffe2a0, x,2.3,z, true); glow(g, 0xffc060, 1.8, x,2.3,z);
-  }
-  for (const [x,z] of [[-5,0],[5,0]]){
-    solid(g, x,0.45,z, 1.6,0.9,1, 0x8a5a34, 'wood');
-    for (const s of [-1,1]) piece(g, tube(0.04,0.04,1,6), 0x3a2416, x+s*0.75,1.35,z);
-    for (let i=0;i<6;i++) piece(g, cube(0.3,0.08,1.15), i%2 ? 0xf4f0e6 : 0xb3202a, x-0.75+i*0.3,1.9,z);
-  }
-  for (const [x,z] of [[-2.5,6],[3,-4.5],[9,-1],[-9,-1.5]]){
-    solid(g, x,0.35,z, 0.7,0.7,0.7, 0xb3202a, 'wood');
-    piece(g, cube(0.73,0.73,0.1), 0xf4f0e6, x,0.35,z);
-  }
-}
-
-// backrooms
-{
-  const w = world('backrooms','BACK ROOMS', false), g = w.group;
-  solid(g, 0,-0.5,0, 18,1,18, 0xa89a58, 'carpet'); walls(g, 'yellow', 0xd6c56a, 9, 3);
-  [[-5,-5,4,0.4],[2,-5,0.4,3],[6,-3,3.5,0.4],[-6,0,0.4,4],[-2,-1.5,3,0.4],[3.5,1,0.4,3.5],
-   [-3,4,0.4,3.5],[1,5,4,0.4],[6,5,0.4,3],[-7,5.5,2.5,0.4],[0,1.8,1,1],[5,-6.5,1,1],[-1,-6,1,1]]
-    .forEach(([x,z,wx,wz]) => solid(g, x,1.5,z, wx,3,wz, 0xd6c56a, 'yellow'));
-  textured(g, 'tile', 0,3.1,0, 18,0.1,18);
-  for (let x=-6;x<=6;x+=4) for (let z=-6;z<=6;z+=4) piece(g, cube(1.1,0.03,0.5), 0xfffbe0, x,3.03,z, true);
-}
-
-// trampoline park
-{
-  const w = world('tramp','TRAMPOLINE PARK', false), g = w.group;
-  solid(g, 0,-0.5,0, 18,1,18, 0x23306a, 'metal'); walls(g, 'metal', 0x2a3a80, 9, 6);
-  const colors = [0xff4060,0xffc020,0x30d070,0x30a0ff];
-  for (let i=0;i<4;i++) for (let j=0;j<4;j++){
-    const x = -5.4+i*3.6, z = -5.4+j*3.6;
-    if ((i+j)%2) continue;
-    solid(g, x,0.08,z, 2.4,0.16,2.4, 0x15151c, 'tramp');
-    for (const s of [-1,1]){
-      piece(g, cube(2.7,0.14,0.2), colors[(i+j*2)%4], x,0.13,z+s*1.28);
-      piece(g, cube(0.2,0.14,2.4), colors[(i+j*2)%4], x+s*1.28,0.13,z);
-    }
-  }
-  for (const [x,z] of [[0,0],[-7,-7],[7,7],[-7,7],[7,-7]]){
-    solid(g, x,0.8,z, 1.6,1.6,1.6, 0x7a3ad0, 'pad');
-    piece(g, cube(1.66,0.18,1.66), 0xffc020, x,1.5,z);
-  }
-  for (let i=0;i<32;i++) for (const s of [-1,1]){
-    piece(g, cube(0.5,0.5,0.06), colors[i%4], -7.8+(i%16)*1.04, 1+Math.floor(i/16)*1.2, s*8.66);
-    piece(g, cube(0.06,0.5,0.5), colors[(i+2)%4], s*8.66, 1+Math.floor(i/16)*1.2, -7.8+(i%16)*1.04);
-  }
-  for (let x=-6;x<=6;x+=4) for (let z=-6;z<=6;z+=6){ piece(g, ball(0.2), 0xffffff, x,5,z, true); glow(g, 0x80a0ff, 2.5, x,5,z); }
-}
-
 // ---------- Lava platforms (used by the lava maps) ----------
 function platform(w, x,z,size,top){
   const g = new THREE.Group(); g.position.set(x,0,z); w.group.add(g);
-  textured(g, 'rock', 0,top-0.25,0, size,0.5,size);
-  const rim = moving(piece(g, cube(size+0.08,0.06,size+0.08), 0x8a7a70, 0,top-0.04,0));
-  piece(g, tube(size*0.2,size*0.1,top,7), 0x241d1b, 0,top/2-0.3,0);
+  textured(g, w.stone, 0,top-0.25,0, size,0.5,size);
+  textured(g, w.stone, 0,(top-0.5)/2-0.1,0, size*0.25,top,size*0.25);
+  const rim = moving(piece(g, cube(size+0.08,0.06,size+0.08), 0xff3010, 0,top-0.04,0));
+  rim.visible = false;
   const box = new THREE.Box3().setFromCenterAndSize(V(x,top-0.25,z), V(size,0.5,size));
   box.kind = 'stone'; w.group.userData.solids.push(box);
   w.platforms.push({g, rim, box, x, top, index:w.platforms.length, drop:0});
   bake(g);
 }
-platform(worlds.cave, 0,0,2.4,1.0);
-[[0,-2.4],[1.9,-3.9],[4.1,-3.3],[5.2,-1.1],[4.3,1.4],[2.5,2.9],[0.1,3.4],[-2.3,2.8],[-4.2,1.2],
- [-4.9,-1.2],[-3.7,-3.4],[-1.7,-4.3],[2.3,-0.4],[-2.4,0.1],[0.2,-6.2],[6.6,1.4],[-6.6,0.6],[0,6]]
-  .forEach(([x,z],i) => platform(worlds.cave, x,z, 1.3, 1.0 + [0,0.25,0.45,0.15][i%4]));
-platform(worlds.furnace, 0,0,2.2,1.0);
-[[2.4,0],[-2.4,0],[0,2.4],[0,-2.4],[4.4,2.4],[-4.4,-2.4],[2.2,-2.6],[-2.2,2.6],[5.6,-1],[-5.6,1],[1.5,5],[-1.5,-6],[6,5.5],[-6.5,6]]
-  .forEach(([x,z],i) => platform(worlds.furnace, x,z, 1.2, 1.0 + [0.1,0.3,0,0.4][i%4]));
-
 function movePlatforms(w, t, dt){       // same timer for everyone
   if (w.sea) w.sea.position.y = w.level = Math.min(w.maxLava, Math.max(0, t-15)*0.012);   // the lava rises
   for (const p of w.platforms){
@@ -844,52 +688,25 @@ function movePlatforms(w, t, dt){       // same timer for everyone
     p.box.sinking = move < 0;
     p.g.position.y = p.drop;
     p.g.position.x = p.x + (warn ? Math.sin(t*45)*0.025 : 0);
-    p.rim.material = mat(warn ? 0xff3010 : 0x8a7a70);
+    p.rim.visible = warn;
   }
 }
-for (const w of [worlds.furnace, worlds.cave]){
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
-  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; w.group.add(sea); w.sea = sea;
-  for (let i=0;i<8;i++) glow(w.group, 0xff5a10, 3.5, Math.cos(i*0.8)*6, 0.15, Math.sin(i*0.8)*6);
-}
-for (const key of ['reactor','town','backrooms','tramp','furnace','cave','lobby']) bake(worlds[key].group);
+bake(lobby);
 
-// ---------- Big Christmas maps: three places, laid out differently for each mode ----------
-for (const w of Object.values(worlds)) w.half ||= 9;
-worlds.furnace.half = 9; worlds.cave.half = 12;
+// ---------- Big maps ----------
 const flurries = [];
 function seeded(n){ return () => (n = (n*16807) % 2147483647) / 2147483647; }
 const BULBS = [0xff3030,0x50e060,0xffd040,0x40a0ff];
-function pine(g, x,z,size=1){
-  solid(g, x,0.4*size,z, 0.3*size,0.8*size,0.3*size, 0x4b2f18);
-  [[0.95,1,1.2],[0.72,0.9,1.75],[0.48,0.8,2.25]].forEach(([r,h,y]) => piece(g, cone(r*size,h*size,8), 0x14522a, x,y*size,z));
-  piece(g, cone(0.3*size,0.3*size,8), 0xf4f8fc, x,2.55*size,z);
-}
-function gift(g, x,z,size,color, base=0){
-  solid(g, x,base+size/2,z, size,size,size, color, 'house');
-  piece(g, cube(size*1.02,size*1.02,size*0.14), 0xf4f0e6, x,base+size/2,z);
-  piece(g, cube(size*0.14,size*1.02,size*1.02), 0xf4f0e6, x,base+size/2,z);
-}
-function cabin(g, x,z,color,wide,high,deep, roof){
-  solid(g, x,high/2,z, wide,high,deep, color, 'house');
-  solid(g, x,high+0.08,z, wide+0.3,0.16,deep+0.3, 0xf4f8fc, 'house');        // a snowy roof you can stand on
-  if (roof) piece(g, cube(0.3,0.6,0.3), 0x5a3a30, x+wide*0.3,high+0.4,z-deep*0.3);
-  for (const s of [-1,1]){
-    piece(g, cube(0.45,0.45,0.03), 0xffd87a, x+s*wide*0.27,high*0.55,z+deep/2+0.02, true);
-    piece(g, cube(0.45,0.45,0.03), 0xffd87a, x+s*wide*0.27,high*0.55,z-deep/2-0.02, true);
-  }
-  for (let i=0;i<8;i++) piece(g, ball(0.055), BULBS[i%4], x-wide/2+0.15+i*(wide-0.3)/7, high-0.04, z+deep/2+0.06, true);
-  solid(g, x+wide/2+0.45, high*0.22, z, 0.7,high*0.44,0.7, 0x6b4a2b, 'wood');     // step up to the roof
-}
-function lantern(g, x,z){
-  piece(g, tube(0.05,0.08,2.2,8), 0x1c1c20, x,1.1,z);
-  piece(g, ball(0.15), 0xffe2a0, x,2.3,z, true); glow(g, 0xffc060, 1.8, x,2.3,z);
+function ground(g, half, color){        // a speckled floor in any colour
+  const m = textured(g, 'snow', 0,-0.5,0, half*2,1,half*2);
+  m.material = cached('floor'+color, () => new THREE.MeshLambertMaterial({color, map:paint('snow')}));
+  solid(g, 0,-0.5,0, half*2,1,half*2, null);
 }
 // somewhere free: away from the middle and from where everybody starts
 function spot(rnd, half, used, room){
   for (let tries=0;tries<200;tries++){
     const x = (rnd()*2-1)*(half-2.4), z = (rnd()*2-1)*(half-2.4);
-    if (Math.hypot(x,z) < 3.6 || (Math.abs(x) < 4 && (Math.abs(z) > half*0.36))) continue;
+    if (Math.hypot(x,z) < 3.6 || (Math.abs(x) < 4 && Math.abs(z) > half*0.36)) continue;
     if (Math.abs(x) < 7 && z > -6.5 && z < -2) continue;
     if (used.some(([a,b,r]) => Math.hypot(x-a,z-b) < r+room)) continue;
     used.push([x,z,room]); return [x,z];
@@ -899,87 +716,245 @@ function spot(rnd, half, used, room){
 function scatter(rnd, half, used, count, room, make){
   for (let i=0;i<count;i++){ const at = spot(rnd, half, used, room); if (at) make(at[0], at[1], i); }
 }
+function lamp3(g, x,z, color, high=2.3){
+  piece(g, tube(0.05,0.08,high-0.1,8), 0x1c1c20, x,(high-0.1)/2,z);
+  piece(g, ball(0.15), color, x,high,z, true); glow(g, color, 1.8, x,high,z);
+}
+function crate(g, x,z,size,color=0x8a5a34){ solid(g, x,size/2,z, size,size,size, color, 'wood'); }
+function palm(g, x,z,high){
+  solid(g, x,high/2,z, 0.32,high,0.32, 0x8a6a3a, 'house');
+  for (let i=0;i<6;i++){ const a = i*1.047;
+    const leaf = piece(g, cube(1.6,0.05,0.42), i%2 ? 0x1f8a3a : 0x2aa04a, x+Math.cos(a)*0.7, high-0.1, z+Math.sin(a)*0.7);
+    leaf.rotation.order = 'YXZ'; leaf.rotation.set(0,-a,-0.35); }
+  for (const s of [-1,1]) piece(g, ball(0.12), 0x6a4a20, x+s*0.18,high-0.15,z);
+}
+function rock(g, x,z,size,color=0x6a6460){
+  solid(g, x,size*0.35,z, size,size*0.7,size*0.8, color, 'house');
+  piece(g, ball(size*0.36), color, x+size*0.2,size*0.62,z);
+}
+function house(g, x,z,color,wide,high,deep, roof=0xf4f8fc, lit=0xffd87a){
+  solid(g, x,high/2,z, wide,high,deep, color, 'house');
+  solid(g, x,high+0.08,z, wide+0.3,0.16,deep+0.3, roof, 'house');                  // a roof you can stand on
+  for (const s of [-1,1]) for (const d of [-1,1]) piece(g, cube(0.4,0.42,0.03), lit, x+s*wide*0.27, high*0.6, z+d*(deep/2+0.02), true);
+  solid(g, x+wide/2+0.45, high*0.22, z, 0.7,high*0.44,0.7, 0x6b4a2b, 'wood');    // step up to it
+}
+
 const BUILD = {
-  village(g, rnd, half, used){
-    pine(g, 0,0,1.5); piece(g, ball(0.2), 0xffe066, 0,4.0,0, true); glow(g, 0xffd060, 1.8, 0,4.0,0);
-    for (let i=0;i<40;i++){ const u = i/40, a = i*2.4, r = 1.5*(1-u)+0.2; piece(g, ball(0.08), BULBS[i%4], Math.cos(a)*r, 1.3+u*2.4, Math.sin(a)*r, true); }
-    scatter(rnd, half, used, 14, 2.3, (x,z,i) => cabin(g, x,z, [0x9a3b34,0x2f6b4a,0x3a5a8c,0xa8742c,0x6a3a6a][i%5], 2.2+rnd()*0.8, 1.2+(i%3)*0.35, 1.9, true));
-    scatter(rnd, half, used, 6, 1.3, (x,z) => {                 // market stalls
-      solid(g, x,0.45,z, 1.6,0.9,1, 0x8a5a34, 'wood');
-      for (let i=0;i<6;i++) piece(g, cube(0.3,0.08,1.15), i%2 ? 0xf4f0e6 : 0xb3202a, x-0.75+i*0.3,1.9,z);
-      for (const s of [-1,1]) piece(g, tube(0.04,0.04,1,6), 0x3a2416, x+s*0.75,1.35,z);
-    });
+  // ----- Be the Monster -----
+  mansion(g, rnd, half, used){
+    ground(g, half, 0x4a3020); walls(g, 'wood', 0x2a1a20, half, 5);
+    piece(g, tube(3,3,0.02,28), 0x5a1020, 0,0.012,0);
+    solid(g, 0,0.4,0, 2.6,0.8,1.2, 0x2a140c, 'wood');                                // the long table
+    for (const s of [-1,0,1]){ piece(g, tube(0.03,0.03,0.3,8), 0xe8e0d0, s*0.8,0.95,0); piece(g, cone(0.035,0.1,6), 0xffc040, s*0.8,1.14,0, true); }
+    glow(g, 0xffa040, 2.4, 0,1.3,0);
+    for (const x of [-11,-5.5,5.5,11]) for (const z of [-9,0,9]){                    // rooms with doorways
+      if (Math.abs(x) === 5.5 && z === 0) continue;
+      solid(g, x,1.5,z, 0.4,3,4.6, 0x3a2430, 'house'); used.push([x,z-1.6,1],[x,z,1],[x,z+1.6,1]);
+      piece(g, cube(0.44,0.9,0.7), 0x8a6aff, x,1.8,z, true);
+      piece(g, cube(0.5,0.1,4.66), 0x8a6a30, x,2.9,z);
+    }
+    for (const s of [-1,1]){                                                          // balconies with stairs
+      solid(g, s*(half-1.6),1.7,0, 2.6,0.2,14, 0x4a2a18, 'wood');
+      [[0.45,8.6],[0.9,7.9],[1.35,7.2]].forEach(([h,z]) => solid(g, s*(half-1.6),h/2,z, 2,h,0.7, 0x3a2012, 'wood'));
+      for (let z=-9;z<=9;z+=2) used.push([s*(half-1.6),z,1.6]);
+    }
+    scatter(rnd, half, used, 10, 1.2, (x,z) => { solid(g, x,1.25,z, 1.8,2.5,0.6, 0x3a1c10, 'house');      // bookshelves
+      for (let i=0;i<18;i++) piece(g, cube(0.1,0.32,0.64), [0x7a1a1a,0x1a4a2a,0x2a2a6a,0x8a6a20][i%4], x-0.72+(i%6)*0.29, 0.45+Math.floor(i/6)*0.6, z); });
+    scatter(rnd, half, used, 7, 1.2, (x,z) => { solid(g, x,0.3,z, 0.9,0.6,1.9, 0x1c100a, 'house');        // coffins
+      piece(g, cube(0.1,0.04,0.8), 0xc9a227, x,0.62,z); piece(g, cube(0.45,0.04,0.1), 0xc9a227, x,0.62,z-0.2); });
+    for (let x=-10;x<=10;x+=10) for (let z=-10;z<=10;z+=10){ piece(g, ring(0.5,0.05,20), 0xc9a227, x,3.6,z).rotation.x = 1.57;
+      for (let i=0;i<6;i++) piece(g, ball(0.07), 0xffd070, x+Math.cos(i)*0.5,3.72,z+Math.sin(i)*0.5, true); glow(g, 0xff9030, 2.2, x,3.7,z); }
   },
-  resort(g, rnd, half, used){
-    for (const s of [-1,1]){                                   // terraces climbing the mountain sides
-      [[0.6,4.6],[1.2,3.0],[1.8,1.4]].forEach(([h,deep]) => solid(g, s*(half-deep/2-0.3),h/2,0, deep,h,half*0.9, 0xdfe8f0, 'snow'));
-      for (let i=0;i<5;i++) used.push([s*(half-2), -half*0.45 + i*half*0.22, 2.8]);
-    }
-    piece(g, tube(3,3,0.02,28), 0x8fd4f0, 0,0.012,0);                        // frozen lake
-    for (const z of [-9,0,9]) for (const s of [-1,1]){         // ski lift
-      piece(g, tube(0.12,0.16,5,8), 0x44525a, s*7,2.5,z); piece(g, cube(1.2,0.12,0.12), 0x44525a, s*7,4.9,z);
-    }
-    for (const s of [-1,1]) piece(g, cube(0.03,0.03,19), 0x22262a, s*7,4.98,0);
-    scatter(rnd, half, used, 6, 2.2, (x,z,i) => cabin(g, x,z, [0x6b4a2b,0x7a3b2e][i%2], 2.4, 1.3+(i%2)*0.4, 2, true));
-    scatter(rnd, half, used, 22, 1.1, (x,z) => pine(g, x,z, 0.8+rnd()*0.5));
-    scatter(rnd, half, used, 10, 1, (x,z) => solid(g, x,0.3,z, 1.4,0.6,1.1, 0xdfe8f0, 'snow'));
-    scatter(rnd, half, used, 6, 0.6, (x,z,i) => { for (const s of [-1,1]) piece(g, cube(0.08,1.5,0.03), i%2 ? 0xc4202c : 0x2368c4, x+s*0.12,0.75,z).rotation.z = s*0.08; });
-  },
-  factory(g, rnd, half, used){
-    for (const s of [-1,1]){                                   // catwalks with block stairs
-      solid(g, s*9,1.7,0, 1.8,0.2,12, 0x8d979d, 'metal');
-      for (const z of [-5,0,5]) piece(g, tube(0.12,0.12,1.6,8), 0x55626a, s*9,0.8,z);
-      [[0.45,8],[0.9,7.2],[1.35,6.4]].forEach(([h,z]) => { solid(g, s*9,h/2,z, 1.4,h,0.8, 0x55626a, 'metal'); });
-      for (let z=-8;z<=8;z+=2) used.push([s*9,z,1.3]);
-    }
-    for (const x of [-4.5,4.5]){                               // conveyor belts carrying presents
-      solid(g, x,0.25,0, 1.2,0.5,9, 0x2a2c33, 'metal');
-      for (let z=-4;z<=4;z+=1.6) gift(g, x,z,0.45, BULBS[Math.floor(rnd()*4)], 0.5);
-      for (let z=-4;z<=4;z+=2) used.push([x,z,1.3]);
-    }
-    solid(g, 0,0.3,0, 2.6,0.6,2.6, 0x7a3ad0, 'pad');
-    for (let i=0;i<10;i++) piece(g, tube(0.14,0.14,0.62,8), i%2 ? 0xffffff : 0xd0202a, 0,0.9+i*0.3,0);
-    scatter(rnd, half, used, 18, 1.4, (x,z,i) => {             // towers of giant presents
-      const size = 0.8+rnd()*1.1, color = [0xb3202a,0x1f5fbf,0xd9a520,0x1d7a3a,0x7a3ad0][i%5];
-      gift(g, x,z,size,color);
-      if (i%3 === 0) gift(g, x,z,size*0.6, 0xc4202c, size);
+  carnival(g, rnd, half, used){
+    ground(g, half, 0x6a5a48); walls(g, 'metal', 0x4a2a50, half, 3);
+    solid(g, 0,0.2,0, 4,0.4,4, 0x8a2a3a, 'house');                                     // the carousel
+    solid(g, 0,1.5,0, 0.5,3,0.5, 0xe8d9a0, 'house');
+    piece(g, cone(2.8,1.2,12), 0xc4202c, 0,3.5,0); piece(g, ball(0.2), 0xffe066, 0,4.2,0, true);
+    for (let i=0;i<8;i++){ const a = i*0.785, x = Math.cos(a)*1.6, z = Math.sin(a)*1.6;
+      piece(g, tube(0.03,0.03,2.6,6), 0xc9a227, x,1.7,z); piece(g, ball(0.22), [0xf4f0e6,0x2368c4,0xd9a520][i%3], x,0.85+(i%2)*0.25,z); }
+    for (let i=0;i<24;i++) piece(g, ball(0.07), BULBS[i%4], Math.cos(i*0.262)*2.75, 2.95, Math.sin(i*0.262)*2.75, true);
+    const fz = -half+0.8;                                                             // the dead Ferris wheel
+    piece(g, ring(3.6,0.12,32), 0x8a3a2a, -9,4.2,fz); piece(g, ring(2.4,0.07,28), 0x8a3a2a, -9,4.2,fz);
+    for (let i=0;i<8;i++){ const a = i*0.785;
+      piece(g, cube(0.08,7.2,0.08), 0x55404a, -9,4.2,fz).rotation.z = a;
+      piece(g, cube(0.8,0.6,0.5), BULBS[i%4], -9+Math.cos(a)*3.6, 4.2+Math.sin(a)*3.6, fz); }
+    for (const s of [-1,1]) piece(g, cube(0.2,4.8,0.2), 0x55404a, -9+s*1.4,2,fz).rotation.z = s*0.3;
+    scatter(rnd, half, used, 9, 2.2, (x,z,i) => {                                      // striped tents
+      const color = i%2 ? 0xb3202a : 0x2a4a8a;
+      solid(g, x,1.2,z, 2.6,2.4,2.6, 0xd8d0c0, 'house');
+      for (let k=-1;k<=1;k++){ piece(g, cube(0.45,2.42,2.62), color, x+k*0.9,1.2,z); }
+      const top = piece(g, cone(2.3,1.4,4), color, x,3.1,z); top.rotation.y = 0.785;
+      piece(g, cube(0.9,1.5,0.04), 0x0a0608, x,0.75,z+1.32);
     });
-    for (let i=0;i<8;i++){                                     // gears on the walls
-      const s = i%2 ? 1 : -1, z = -12 + Math.floor(i/2)*8, y = 2.6 + (i%3)*0.4;
-      piece(g, ring(0.9,0.16,18), 0xe8b820, s*(half-0.45),y,z).rotation.y = 1.57;
-      for (let k=0;k<10;k++) piece(g, cube(0.2,0.26,0.26), 0xe8b820, s*(half-0.45), y+Math.sin(k*0.628)*1.08, z+Math.cos(k*0.628)*1.08);
+    scatter(rnd, half, used, 9, 1.3, (x,z,i) => {                                       // game booths
+      solid(g, x,0.45,z, 1.8,0.9,0.8, 0x6b3a2b, 'wood');
+      for (const s of [-1,1]) piece(g, tube(0.04,0.04,1.3,6), 0xc9a227, x+s*0.85,1.5,z);
+      solid(g, x,2.2,z, 2,0.14,1.1, i%2 ? 0xd9a520 : 0x1d7a3a, 'house');
+      for (let k=0;k<4;k++) piece(g, ball(0.12), BULBS[(i+k)%4], x-0.6+k*0.4,1.02,z);
+    });
+    scatter(rnd, half, used, 12, 0.7, (x,z,i) => { if (i%2) crate(g, x,z,0.8); else lamp3(g, x,z, i%4 ? 0xff40a0 : 0x40ffd0); });
+  },
+  forest(g, rnd, half, used){
+    ground(g, half, 0x1c2a1a); walls(g, 'house', 0x0e1a12, half, 5);
+    solid(g, 0,0.3,0, 2.2,0.6,2.2, 0x4a3420, 'wood');                                  // a great stump
+    for (let i=0;i<14;i++){ const a = i*0.449; piece(g, ball(0.28), 0x3a3a40, Math.cos(a)*3,0.12,Math.sin(a)*3); }
+    piece(g, cone(0.3,0.6,8), 0xff7a18, 0,0.9,0, true); glow(g, 0xff6a10, 3, 0,1,0);
+    scatter(rnd, half, used, 60, 1.1, (x,z,i) => {                                      // thick old trees
+      const high = 3 + (i%4)*0.5, wide = 0.4 + (i%3)*0.12;
+      solid(g, x,high/2,z, wide,high,wide, i%2 ? 0x2c1c10 : 0x3a2614, 'house');
+      piece(g, cone(1.3,1.9,8), 0x0f3420, x,high+0.2,z); piece(g, cone(0.95,1.5,8), 0x14422a, x,high+1,z);
+      piece(g, cube(1.1,0.1,0.1), 0x2c1c10, x+0.5,high*0.55,z).rotation.z = 0.5;
+    });
+    scatter(rnd, half, used, 14, 1.3, (x,z,i) => { if (i%2) rock(g, x,z, 1.2+rnd(), 0x4a4a50);
+      else { solid(g, x,0.3,z, 2.6,0.6,0.6, 0x4a3018, 'wood'); piece(g, tube(0.31,0.31,0.05,14), 0x9a7a4a, x+1.32,0.3,z).rotation.z = 1.57; } });
+    scatter(rnd, half, used, 14, 0.6, (x,z,i) => { for (let k=0;k<3;k++){
+      piece(g, tube(0.03,0.04,0.16,6), 0xd8d0c0, x+k*0.18,0.08,z+(k%2)*0.14);
+      piece(g, ball(0.08), i%2 ? 0x40ffc0 : 0xb060ff, x+k*0.18,0.18,z+(k%2)*0.14, true); } glow(g, i%2 ? 0x30e0a0 : 0x9040ff, 0.9, x,0.3,z); });
+    for (let i=0;i<120;i++) piece(g, ball(0.02), 0xd8ff60, (rnd()*2-1)*(half-1), 0.4+rnd()*2.4, (rnd()*2-1)*(half-1), true);
+  },
+  // ----- Normal (monster chase) -----
+  jungle(g, rnd, half, used){
+    ground(g, half, 0xc8a868); walls(g, 'house', 0x1c4a24, half, 4);
+    for (let i=0;i<150;i++){ const u = -half + (i%38)*0.95, s = i%4 < 2 ? 1 : -1;
+      piece(g, ball(0.7+rnd()*0.5), i%2 ? 0x1f6a30 : 0x2a8038, i%2 ? u : s*(half-0.3), 3.6+rnd()*0.8, i%2 ? s*(half-0.3) : u); }
+    [[5,0.5],[3.6,1],[2.2,1.5]].forEach(([w,h]) => solid(g, 0,h-0.25,0, w,0.5,w, 0x8a8a70, 'house'));      // temple steps
+    piece(g, cube(0.8,0.9,0.8), 0xe8b830, 0,1.95,0); piece(g, ball(0.34), 0xe8b830, 0,2.65,0); glow(g, 0xffd040, 2, 0,2.6,0);
+    for (const [x,z] of [[-half*0.55,0],[half*0.55,0]]){ piece(g, tube(3,3,0.02,28), 0x30b0d0, x,0.012,z); used.push([x,z,2.6]);
+      for (let i=0;i<4;i++) rock(g, x-2.1+i*1.4, z+(i%2)*0.4, 0.8); }
+    scatter(rnd, half, used, 34, 1.2, (x,z,i) => palm(g, x,z, 2.6+(i%3)*0.5));
+    scatter(rnd, half, used, 12, 1.6, (x,z) => rock(g, x,z, 1.3+rnd()*1.2, 0x6a7058));
+    scatter(rnd, half, used, 5, 2.2, (x,z) => { house(g, x,z, 0x9a7a40, 2.4,1.3,2, 0x8a6a20, 0x2a1a08); });   // huts
+    scatter(rnd, half, used, 30, 0.6, (x,z,i) => { for (let k=0;k<5;k++) piece(g, cone(0.1,0.6,5), 0x2aa040, x+Math.cos(k*1.26)*0.2,0.28,z+Math.sin(k*1.26)*0.2);
+      if (i%3 === 0) piece(g, ball(0.09), 0xff3080, x,0.62,z, true); });
+  },
+  arctic(g, rnd, half, used, snowy){
+    ground(g, half, 0xdfe8f0); walls(g, 'snow', 0xdfe8f0, half, 3);
+    piece(g, tube(3.4,3.4,0.02,28), 0x80c8ea, 0,0.012,0);
+    solid(g, 0,0.6,0, 1.4,1.2,1.4, 0x8d979d, 'metal');                                  // radar mast
+    piece(g, tube(0.12,0.12,3,8), 0x55626a, 0,2.6,0); piece(g, cone(1.1,0.5,20), 0xe8eef4, 0,4.1,0).rotation.x = 2.4;
+    piece(g, ball(0.12), 0xff2a1a, 0,4.5,0, true); glow(g, 0xff2a1a, 1, 0,4.5,0);
+    scatter(rnd, half, used, 7, 2.6, (x,z,i) => { house(g, x,z, [0xd05a20,0x2a6a9a,0x8a9098][i%3], 3.2,1.5,1.8, 0xf4f8fc, 0x80e0ff);
+      for (let k=-2;k<=2;k++) piece(g, cube(0.07,1.5,1.84), 0x3a454a, x+k*0.62,0.75,z); });
+    scatter(rnd, half, used, 6, 2.2, (x,z) => {                                        // igloos
+      solid(g, x,0.6,z, 2.2,1.2,2.2, 0xe8f2fa, 'house'); piece(g, ball(1.25), 0xf4faff, x,0.75,z);
+      piece(g, cube(0.8,0.7,0.6), 0xd8e8f4, x,0.35,z+1.3); piece(g, cube(0.5,0.5,0.04), 0x102030, x,0.28,z+1.62); });
+    scatter(rnd, half, used, 14, 1.4, (x,z,i) => { const h = 0.8+rnd()*2;              // ice pillars
+      solid(g, x,h/2,z, 1,h,1, i%2 ? 0x9ad8f4 : 0xc4ecfc, 'house'); piece(g, cone(0.7,0.7,4), 0xe8faff, x,h+0.3,z); });
+    scatter(rnd, half, used, 12, 1, (x,z,i) => { if (i%2) crate(g, x,z,0.9, 0x4a6a4a); else { solid(g, x,0.45,z, 0.7,0.9,0.7, null); piece(g, tube(0.34,0.34,0.9,14), 0xc4202c, x,0.45,z); } });
+    for (const [x,z] of [[-9,-9],[9,-9],[-9,9],[9,9]]) lamp3(g, x,z, 0xc0e8ff, 3);
+  },
+  monkeycity(g, rnd, half, used){
+    ground(g, half, 0x585860); walls(g, 'house', 0x2a2a3a, half, 5);
+    for (let i=-16;i<=16;i+=2){ piece(g, cube(0.2,0.012,1), 0xf0c030, -9,0.01,i); piece(g, cube(0.2,0.012,1), 0xf0c030, 9,0.01,i); }
+    solid(g, 0,0.5,0, 2.4,1,2.4, 0x8a8a90, 'house');                                    // the banana statue
+    piece(g, new THREE.TorusGeometry(1.1,0.3,10,20,2.6), 0xffd420, 0,2.2,0).rotation.z = 3.6; glow(g, 0xffd420, 2.5, 0,2,0);
+    for (const s of [-1,1]){                                                           // high walkways
+      solid(g, s*5,1.75,0, 1.2,0.16,12, 0x8a5a34, 'wood');
+      for (const z of [-6,0,6]) piece(g, tube(0.1,0.1,1.7,8), 0x3a2416, s*5,0.85,z);
+      [[0.45,7.9],[0.9,7.2],[1.35,6.5]].forEach(([h,z]) => solid(g, s*5,h/2,z, 1.2,h,0.7, 0x6b4a2b, 'wood'));
+      for (let z=-7;z<=8;z+=1.8) used.push([s*5,z,1]);
     }
+    scatter(rnd, half, used, 20, 2.3, (x,z,i) => { const high = 1.3 + (i%4)*0.55;       // city blocks
+      house(g, x,z, [0xb06040,0x4080a0,0xc0a040,0x805090,0x408060][i%5], 2.2,high,2, 0x3a3a44);
+      piece(g, cube(1.2,0.3,0.06), [0xff40a0,0x40ffd0,0xffe040][i%3], x,high-0.2,z+1.06, true); });
+    scatter(rnd, half, used, 10, 0.8, (x,z,i) => { if (i%2) lamp3(g, x,z, 0xffe2a0, 2.8); else { crate(g, x,z,0.8);
+      for (let k=0;k<4;k++) piece(g, new THREE.TorusGeometry(0.14,0.05,6,10,2.4), 0xffd420, x-0.2+k*0.13,0.86,z, true); } });
   }
 };
+const FEEL = {   // fog colour, how far you can see, sky or ceiling, falling snow
+  mansion:{title:'HAUNTED MANSION', tint:0x0e0814, far:26, sky:true},
+  carnival:{title:'ABANDONED CARNIVAL', tint:0x140a1c, far:32, sky:true},
+  forest:{title:'DARK FOREST', tint:0x040c08, far:22, sky:false},
+  jungle:{title:'JUNGLE ISLAND', tint:0x123028, far:38, sky:true},
+  arctic:{title:'ARCTIC BASE', tint:0x0c1a2c, far:40, sky:true, snows:true},
+  monkeycity:{title:'MONKEY CITY', tint:0x0c0c20, far:40, sky:true},
+  lavafactory:{title:'LAVA FACTORY', tint:0x1c0802, far:60, sky:false, stone:'metal'},
+  volcano:{title:'VOLCANO ISLAND', tint:0x200a04, far:62, sky:true, stone:'rock'},
+  meltcity:{title:'MELTING CITY', tint:0x1a0810, far:62, sky:true, stone:'brick'}
+};
+const HALF = 18, LAVA_HALF = 24;
 function snowfall(g, half){
   const f = snow.clone(); f.scale.set(half/4.5,1.4,half/4.5); g.add(f); flurries.push(f);
 }
-Object.keys(THEMES).forEach((theme, t) => ['survive','hunt','lava','tag'].forEach((mode, m) => {
-  const lava = mode === 'lava', half = lava ? 12 : 18;
-  const w = world(theme + '_' + mode, THEMES[theme], theme !== 'factory', {half, snows:theme !== 'factory', lava, maxLava:1.8});
-  const g = w.group, rnd = seeded(1000 + t*97 + m*13);
-  const wallColor = theme === 'factory' ? [0x6a2a2a, 'metal'] : [0xdfe8f0, 'snow'];
-  walls(g, wallColor[1], wallColor[0], half, 5);
-  for (let i=0;i<half*3;i++) for (const s of [-1,1]){
-    const u = -half + i*2/3 + 0.3;
-    piece(g, ball(0.09), BULBS[i%4], u, 4.3 - Math.abs(Math.sin(i*0.5))*0.3, s*(half-0.4), true);
-    piece(g, ball(0.09), BULBS[(i+2)%4], s*(half-0.4), 4.3 - Math.abs(Math.sin(i*0.5))*0.3, u, true);
-  }
-  for (const [x,z] of [[-half/2,-half/2],[half/2,-half/2],[-half/2,half/2],[half/2,half/2]]) lantern(g, x,z);
-  if (w.snows) snowfall(g, half);
-  if (!lava){
-    solid(g, 0,-0.5,0, half*2,1,half*2, theme === 'factory' ? 0x2c3438 : 0xdfe8f0, theme === 'factory' ? 'metal' : 'snow');
-    const used = [];
-    BUILD[theme](g, rnd, half, used);
-    if (mode === 'hunt') scatter(rnd, half, used, 14, 1.4, (x,z,i) => solid(g, x,0.9,z, i%2 ? 2.4 : 0.4, 1.8, i%2 ? 0.4 : 2.4, 0x6b4a2b, 'wood'));
-    if (mode === 'tag') scatter(rnd, half, used, 8, 1.6, (x,z) => {          // bouncy pads
-      solid(g, x,0.08,z, 1.8,0.16,1.8, 0x15151c, 'tramp'); piece(g, ring(1,0.08,24), 0xff4060, x,0.16,z).rotation.x = 1.57; });
-  }
-  w.lavaLayout = lava && rnd;
-}));
 
-// falling snow for the town
-const townSnow = snow.clone(); townSnow.scale.set(2.2,1,2.2); worlds.town.group.add(townSnow);
+// ----- Floor is Lava: extra big, so there is room to play tag -----
+function lavaWorld(w, seed){
+  const g = w.group, rnd = seeded(seed), kind = w.stone;
+  const rockAt = (x,z,sx,sz,top) => { textured(g, kind, x,top-0.25,z, sx,0.5,sz); textured(g, kind, x,(top-0.5)/2-0.1,z, sx*0.3,top,sz*0.3); solid(g, x,top-0.25,z, sx,0.5,sz, null); };
+  walls(g, 'house', w.wall, LAVA_HALF, 7);
+  rockAt(0,0,4,4,1.0);                                             // where everyone starts
+  for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    [[3.6,1.0],[5.9,1.2],[8.2,1.4]].forEach(([r,top]) => platform(w, dx*r,dz*r, 1.7, top));
+    [[12.6,1.6],[14.6,1.8]].forEach(([r,top]) => platform(w, dx*r,dz*r, 1.6, top));
+    rockAt(dx*17,dz*17, 4,4, 2.0);                                 // four side islands
+  }
+  for (let i=-4;i<=4;i++){                                          // the inner walkway
+    const u = i*2.55, top = 1.4 + ((i+4)%2)*0.25;
+    if (!i) continue;
+    rockAt(u,-10.2,1.6,1.6,top); rockAt(u,10.2,1.6,1.6,top);
+    if (Math.abs(i) < 4){ rockAt(-10.2,u,1.6,1.6,top); rockAt(10.2,u,1.6,1.6,top); }
+  }
+  for (const [sx,sz] of [[-1,-1],[1,-1],[-1,1],[1,1]]){             // four corner towers
+    platform(w, sx*12.2, sz*12.2, 1.6, 1.8);
+    rockAt(sx*15.6,sz*15.6, 4.6,4.6, 2.2);
+    solid(g, sx*16.3,2.55,sz*16.3, 1.8,0.7,1.8, 0x2a2224, 'house');
+    solid(g, sx*16.9,3.1,sz*16.9, 0.9,0.5,0.9, 0x2a2224, 'house');
+    lamp3(g, sx*14, sz*17.4, 0xffc060, 3.6);
+  }
+  for (let u=-12;u<=12;u+=3){                                      // the high outer walkway
+    if (Math.abs(u) < 2) continue;
+    const top = 2.1 + (Math.abs(u/3)%2)*0.35;
+    for (const s of [-1,1]){ rockAt(u,s*19,1.7,1.7,top); rockAt(s*19,u,1.7,1.7,top); }
+  }
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(LAVA_HALF*2,LAVA_HALF*2), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
+  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; g.add(sea); w.sea = sea;
+  for (let i=0;i<12;i++) glow(g, 0xff5a10, 4.5, Math.cos(i*0.52)*(i%2 ? 7 : 14), 0.2, Math.sin(i*0.52)*(i%2 ? 7 : 14));
+  return rnd;
+}
+const SCENERY = {
+  lavafactory(g, rnd){
+    for (let i=0;i<20;i++){ const a = i/20*6.283, x = Math.cos(a)*22.5, z = Math.sin(a)*22.5, h = 4+(i%3)*1.6;
+      piece(g, tube(0.6,0.8,h,12), i%2 ? 0x5a6468 : 0x6a4a3a, x,h/2,z); piece(g, ring(0.66,0.09,16), 0xe8b820, x,h-0.3,z).rotation.x = 1.57;
+      glow(g, 0xff7020, 1.8, x,h+0.4,z); }
+    for (const s of [-1,1]) for (const y of [5,5.8]){ piece(g, tube(0.18,0.18,46,10), 0x8a5030, 0,y,s*23).rotation.z = 1.57; piece(g, tube(0.18,0.18,46,10), 0x55626a, s*23,y,0).rotation.x = 1.57; }
+    for (let i=0;i<8;i++){ const s = i%2 ? 1 : -1, z = -16 + Math.floor(i/2)*11;
+      piece(g, ring(1.5,0.25,20), 0xe8b820, s*23.4,3.5,z).rotation.y = 1.57;
+      for (let k=0;k<10;k++) piece(g, cube(0.3,0.4,0.4), 0xe8b820, s*23.4, 3.5+Math.sin(k*0.628)*1.8, z+Math.cos(k*0.628)*1.8); }
+    for (const [x,z] of [[-6,-6],[6,6],[-6,6],[6,-6]]){ piece(g, tube(1,0.8,1.2,14), 0x3a3f44, x,5.5,z); piece(g, tube(0.9,0.9,0.1,14), 0xffa020, x,6.12,z, true);
+      piece(g, cube(0.08,6,0.08), 0x22262a, x,9,z); }
+  },
+  volcano(g, rnd){
+    piece(g, new THREE.ConeGeometry(11,13,16), 0x2c2020, 0,4,-33);
+    piece(g, tube(1.6,2.4,1.2,16), 0xff5a10, 0,10,-33, true); glow(g, 0xff4a08, 12, 0,11.5,-33);
+    for (let i=0;i<50;i++){ const a = i/50*6.283, r = 22 + (i%3)*0.6;
+      piece(g, cone(0.6+(i%4)*0.3, 2+(i%5)*1.1, 7), [0x2c2422,0x3a302c,0x221b1a][i%3], Math.cos(a)*r, 1+(i%5)*0.5, Math.sin(a)*r); }
+    for (let i=0;i<10;i++){ const a = i*0.628+0.3, x = Math.cos(a)*21, z = Math.sin(a)*21;
+      piece(g, tube(0.12,0.18,3.6,8), 0x3a2a1a, x,1.8,z); for (let k=0;k<5;k++){ const b = k*1.256;
+        piece(g, cube(1.5,0.05,0.35), 0x4a5a20, x+Math.cos(b)*0.6,3.6,z+Math.sin(b)*0.6).rotation.y = -b; } }
+    for (let i=0;i<80;i++) piece(g, cube(0.07,0.07,0.07), 0xff8a20, (rnd()*2-1)*20, 1.5+rnd()*7, (rnd()*2-1)*20, true);
+  },
+  meltcity(g, rnd){
+    for (let i=0;i<36;i++){ const a = i/36*6.283, x = Math.cos(a)*21.8, z = Math.sin(a)*21.8, h = 4+(i%5)*1.5;
+      const tower = piece(g, cube(2.4,h,2.4), [0x3a3f55,0x55404a,0x404a44][i%3], x,h/2-0.6,z); tower.rotation.order = 'YXZ'; tower.rotation.set(0,-a,(i%3-1)*0.09);
+      for (let k=0;k<6;k++) piece(g, cube(0.3,0.35,0.3), k%3 ? 0xffd87a : 0x20242c, x-Math.cos(a)*1.2+Math.sin(a)*(k%2-0.5), 1.2+Math.floor(k/2)*1.1, z-Math.sin(a)*1.2-Math.cos(a)*(k%2-0.5), true); }
+    for (const [x,z,c] of [[-6,-13,0xc4202c],[13,-6,0x2368c4],[6,13,0xd9a520],[-13,6,0x2a8a50]]){        // cars sinking
+      const car = piece(g, cube(1.8,0.5,0.9), c, x,0.5,z); car.rotation.z = 0.2; piece(g, cube(0.9,0.4,0.85), c, x-0.1,0.95,z).rotation.z = 0.2;
+      for (const s of [-1,1]) piece(g, ring(0.24,0.1,12), 0x111114, x+s*0.6,0.35,z+0.48); }
+    for (const [x,z] of [[-7,7],[7,-7]]){ piece(g, tube(0.07,0.09,5,8), 0x1c1c20, x,2.5,z).rotation.z = 0.25; piece(g, ball(0.2), 0xff4040, x-0.6,4.9,z, true); glow(g, 0xff4040, 1.5, x-0.6,4.9,z); }
+  }
+};
+const WALL = {lavafactory:0x3a2a24, volcano:0x2a1c18, meltcity:0x241c2c};
+
+Object.values(MAPS).flat().forEach((key, n) => {
+  const lava = MAPS.lava.includes(key), half = lava ? LAVA_HALF : HALF;
+  const w = world(key, FEEL[key].title, FEEL[key].sky, {...FEEL[key], half, lava, maxLava:2.4, wall:WALL[key]});
+  const g = w.group;
+  if (lava){ SCENERY[key](g, lavaWorld(w, 4000 + n*71)); return; }
+  BUILD[key](g, seeded(1000 + n*97), half, []);
+  if (w.snows) snowfall(g, half);
+});
+for (const key of Object.values(MAPS).flat()) bake(worlds[key].group);
+
 const banana = new THREE.Group();
 piece(banana, new THREE.TorusGeometry(0.11,0.04,8,16,2.6), 0xffd420, 0,0,0, true);
 glow(banana, 0xffe060, 0.8, 0,0,0); scene.add(banana);
@@ -1456,7 +1431,9 @@ function drivePrey(now, dt, player){
     }
     if (w.lava){                              // hop from platform to platform
       const to = w.platforms[p.home];
-      if (now > p.next){ p.next = now + 2 + Math.random()*2; p.home = 1 + Math.floor(Math.random()*(w.platforms.length-1)); }
+      if (now > p.next){ p.next = now + 2 + Math.random()*2;
+        const close = w.platforms.filter(q => Math.hypot(q.x-at.x, q.g.position.z-at.z) < 7);
+        if (close.length) p.home = close[Math.floor(Math.random()*close.length)].index; }
       at.x += (to.x - at.x)*Math.min(1,2.5*dt); at.z += (to.g.position.z - at.z)*Math.min(1,2.5*dt);
       at.y = to.top + to.drop + Math.min(0.8, Math.hypot(to.x-at.x, to.g.position.z-at.z)*0.4);
       continue;
@@ -1643,7 +1620,7 @@ function openVote(seconds){                   // three maps to choose from
 }
 function handle(msg, from){
   if (msg.t === 'queue' && M.phase === 'idle' && GAMES[msg.game]){
-    M.game = msg.game; M.type = msg.game === 'tag' ? 'tag' : String(msg.type); openVote(12);
+    M.game = msg.game; M.type = String(msg.type); openVote(12);
   }
   if (msg.t === 'vote' && M.phase === 'vote' && [0,1,2].includes(msg.v)) M.votes[from] = msg.v;
   if (M.phase !== 'play') return;
@@ -1736,7 +1713,8 @@ function teleport(x, y, z){
 function setPlace(key){
   place = key; active = worlds[key].group.userData.solids;
   for (const [k,w] of Object.entries(worlds)) w.group.visible = k === key;
-  scene.fog.far = worlds[key].half > 9 ? 40 : key === 'town' || key === 'tramp' ? 34 : 22;
+  scene.fog.far = worlds[key].far || 22;
+  scene.fog.color.set(worlds[key].tint ?? 0x030405); scene.background.set(worlds[key].tint ?? 0x030405);
 }
 function setMonster(yes){ if (meMonster !== yes){ meMonster = yes; dressUp(); } }
 function enterLobby(){
@@ -1869,19 +1847,19 @@ function updateButtons(){
 
 function ambience(now){ ambient = true; ambienceSounds(now); ambient = false; }
 function ambienceSounds(now){
-  if (isHub(place) || worlds[place].snows){
+  if (isHub(place) || place === 'arctic' || place === 'jungle'){
     if (now > nextAmbient){ tone([784,880,1047,1175,1319][Math.floor(Math.random()*5)], 1.2, 0.03); nextAmbient = now + 0.5 + Math.random()*1.6; }
   } else if (worlds[place].lava){
     if (Math.random() < 0.04) tone(60 + Math.random()*80, 0.25, 0.05, 'sine', 200);
   } else if (now > nextAmbient){
-    if (place === 'backrooms') tone(120, 2.6, 0.025, 'sawtooth'); else rustle(300, 3, 0.05);
+    if (place === 'mansion' || place === 'forest') tone(70 + Math.random()*40, 2.6, 0.025, 'sawtooth'); else rustle(300, 3, 0.05);
     nextAmbient = now + 2.5;
   }
 }
 function decorate(now){
   lightSets.forEach((set,i) => set.visible = Math.sin(now*2.5 + i*Math.PI) > -0.55);
   flames.forEach(f => f.scale.set(1, 0.8 + Math.random()*0.4, 1));
-  snow.position.y = townSnow.position.y = -((now*0.3) % 3.5);
+  snow.position.y = -((now*0.3) % 3.5);
   for (const f of flurries) f.position.y = -((now*0.3) % 3.5);
   for (const q of portals) q.disc.rotation.z = now*1.6;
 }
@@ -2038,28 +2016,6 @@ function applyHits(){                                    // what the host says g
 const itMark = new THREE.Mesh(cone(0.09,0.18,4), glowMat(0xff2010));
 itMark.rotation.x = 3.14; itMark.visible = false; scene.add(itMark);
 
-// ---------- Lava maps: stepping stones that climb higher towards the edge ----------
-for (const theme of Object.keys(THEMES)){
-  const w = worlds[theme + '_lava'], g = w.group, rnd = w.lavaLayout;
-  platform(w, 0,0,2.4,1.0);
-  [[2.7,8,1.2,1.0,0.5],[5.4,10,1.5,1.4,0.8],[8.4,13,1.7,2.0,1.4]].forEach(([r,count,size,low,spread]) => {
-    for (let i=0;i<count;i++){
-      const a = i/count*6.283 + rnd()*0.2, out = r + (rnd()-0.5)*0.5;
-      platform(w, Math.cos(a)*out, Math.sin(a)*out, size, low + (i%3)/2*spread);
-    }
-  });
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(24,24), new THREE.MeshBasicMaterial({map:lavaTexture, fog:false}));
-  sea.rotation.x = -Math.PI/2; sea.userData.moves = true; g.add(sea); w.sea = sea;
-  for (let i=0;i<8;i++) glow(g, 0xff5a10, 3.5, Math.cos(i*0.8)*6, 0.15, Math.sin(i*0.8)*6);
-  for (let i=0;i<20;i++){                              // the theme, poking out around the edge
-    const a = i/20*6.283, x = Math.cos(a)*10.8, z = Math.sin(a)*10.8;
-    if (theme === 'village'){ piece(g, cube(1.2,2+(i%3),1.2), [0x9a3b34,0x2f6b4a,0x3a5a8c][i%3], x,1+(i%3)/2,z); piece(g, cone(1,0.8,4), 0xf4f8fc, x,2.4+(i%3),z); }
-    if (theme === 'resort'){ piece(g, cone(0.9,2.6+(i%3),8), 0x14522a, x,1.3+(i%3)/2,z); piece(g, cone(0.35,0.5,8), 0xf4f8fc, x,2.7+(i%3),z); }
-    if (theme === 'factory'){ piece(g, cube(1.1,1.1+(i%4),1.1), [0xb3202a,0x1f5fbf,0xd9a520,0x1d7a3a][i%4], x,0.55+(i%4)/2,z); piece(g, cube(1.14,0.18,1.14), 0xf4f0e6, x,0.9+(i%4),z); }
-  }
-}
-for (const key of Object.values(MAPS).flat()) if (key.includes('_')) bake(worlds[key].group);
-
 // ---------- Portals ----------
 const portals = [];
 let portalWait = 0;
@@ -2097,10 +2053,9 @@ const toMode = game => () => {
   choice = game; choiceType = lastType[game];
   queue(false); teleport(0, 0, 0.15);                   // back to the map vote
 };
-portal(lobby, -2.1,-2.4, '#d02838', 'NORMAL', 'ESCAPE THE MONSTERS', toMode('survive'));
-portal(lobby, -1.0,-3.2, '#e07010', 'FLOOR IS LAVA', 'IT KEEPS RISING', toMode('lava'));
-portal(lobby,  1.0,-3.2, '#7a30b0', 'BE THE MONSTER', 'PUNCH AND SMASH', toMode('hunt'));
-portal(lobby,  2.1,-2.4, '#208a50', 'TAG', "DON'T BE IT", toMode('tag'));
+portal(lobby, -1.7,-2.8, '#d02838', 'NORMAL', 'MONSTER CHASE', toMode('survive'));
+portal(lobby,  0,-3.6, '#e07010', 'FLOOR IS LAVA', 'TAG ON RISING LAVA', toMode('lava'));
+portal(lobby,  1.7,-2.8, '#7a30b0', 'BE THE MONSTER', 'PUNCH AND SMASH', toMode('hunt'));
 portal(lobby, -3.5,0.4, '#2068c0', 'SHOP', 'CLOTHES AND THINGS', () => enterHub('shop'));
 portal(lobby, -3.5,2.2, '#901018', 'MONSTER LAIR', 'NEW BEASTS', () => enterHub('lair'));
 
